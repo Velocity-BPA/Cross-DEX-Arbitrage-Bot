@@ -14,7 +14,7 @@ Cross-venue crypto price and spread monitoring. It compares Uniswap, SushiSwap, 
 The workflows have been inactive since October 2025. The rebuild plan is in [docs/ROADMAP.md](docs/ROADMAP.md): a TypeScript service with Postgres, hosted at cross-dex.velobpa.com.
 
 > [!WARNING]
-> An Etherscan API key was committed to this repo in October 2025 and is still in git history. It has been removed from the files and is being rotated. Treat any key you find in history as revoked.
+> An Etherscan API key was committed to this repo in October 2025 and is still in git history. It was revoked on 2026-12-19. Treat any key you find in history as revoked.
 
 ## Repository layout
 
