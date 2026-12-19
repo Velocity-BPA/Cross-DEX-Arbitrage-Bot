@@ -1,0 +1,730 @@
+{
+  "id": "50Iq8Enuj6nFZjY3",
+  "name": "[Arbitrage] Cross-DEX Monitor (Sep 8 Snapshot)",
+  "nodes": [
+    {
+      "parameters": {
+        "url": "https://api.dexscreener.com/latest/dex/tokens/{{ $json.address }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -784,
+        720
+      ],
+      "id": "dfb5cd9c-5894-4a5d-8e22-cd39523312fd",
+      "name": "Get Uniswap Price",
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "url": "https://api.sushi.com/v1/pools",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "chainId",
+              "value": "1"
+            },
+            {
+              "name": "token0",
+              "value": "={{ $json.address }}"
+            },
+            {
+              "name": "token1",
+              "value": "={{ $json.usdcAddress }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -784,
+        944
+      ],
+      "id": "10aea7c0-d094-4e43-8ab6-fa6ca356fddb",
+      "name": "Get SushiSwap Price",
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "url": "https://api.1inch.io/v5.0/1/quote",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "fromTokenAddress",
+              "value": "={{ $json.address }}"
+            },
+            {
+              "name": "toTokenAddress",
+              "value": "={{ $json.usdcAddress }}"
+            },
+            {
+              "name": "amount",
+              "value": "1000000000000000000"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -784,
+        272
+      ],
+      "id": "5a6f3e0f-e752-4af0-9dd9-800c92a485cf",
+      "name": "Get 1inch Quote",
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "options": {},
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "module",
+              "value": "gastracker"
+            },
+            {
+              "name": "action",
+              "value": "gasoracle"
+            },
+            {
+              "name": "apikey",
+              "value": "YOUR_ETHERSCAN_API_KEY"
+            }
+          ]
+        },
+        "sendQuery": true,
+        "url": "https://api.etherscan.io/api"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -784,
+        496
+      ],
+      "id": "0df54854-5f81-46c5-9e66-7780c5b96a2c",
+      "name": "Get Gas Price",
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get data from previous nodes\nconst uniswapData = $node[\"Get Uniswap Price\"].json;\nconst sushiData = $node[\"Get SushiSwap Price\"].json;\nconst oneinchData = $node[\"Get 1inch Quote\"].json;\nconst gasData = $node[\"Get Gas Price\"].json;\nconst pairInfo = $node[\"Loop Over Items\"].json;\n\nconsole.log('Uniswap data:', uniswapData);\nconsole.log('Sushi data:', sushiData);\nconsole.log('1inch data:', oneinchData);\n\n// Extract prices safely\nlet uniswapPrice = 0;\nlet sushiPrice = 0;\nlet oneinchPrice = 0;\n\n// Parse Uniswap price\nif (uniswapData.pair && uniswapData.pair.priceUsd) {\n  uniswapPrice = parseFloat(uniswapData.pair.priceUsd);\n}\n\n// Parse SushiSwap price  \nif (sushiData.pools && sushiData.pools.length > 0) {\n  sushiPrice = parseFloat(sushiData.pools[0].price);\n}\n\n// Parse 1inch price\nif (oneinchData.toTokenAmount && oneinchData.fromTokenAmount) {\n  oneinchPrice = parseFloat(oneinchData.toTokenAmount) / parseFloat(oneinchData.fromTokenAmount);\n}\n\n// Get gas price\nconst currentGasPrice = gasData.result ? parseInt(gasData.result.ProposeGasPrice) : 30;\n\n// Create price array with valid prices only\nconst prices = [];\nif (uniswapPrice > 0) prices.push({ exchange: 'Uniswap', price: uniswapPrice });\nif (sushiPrice > 0) prices.push({ exchange: 'SushiSwap', price: sushiPrice });\nif (oneinchPrice > 0) prices.push({ exchange: '1inch', price: oneinchPrice });\n\nif (prices.length < 2) {\n  return [{\n    json: {\n      error: 'Insufficient price data',\n      pair: pairInfo.pair,\n      pricesFound: prices.length\n    }\n  }];\n}\n\n// Find arbitrage opportunity\nprices.sort((a, b) => a.price - b.price);\nconst lowest = prices[0];\nconst highest = prices[prices.length - 1];\n\n// Calculate profit percentage\nconst priceDiff = highest.price - lowest.price;\nconst profitPercent = (priceDiff / lowest.price) * 100;\n\n// Estimate transaction costs\nconst gasLimit = 150000;\nconst gasCostEth = (currentGasPrice * gasLimit) / 1e9;\nconst ethPriceUsd = 1850; // Fixed for demo - could fetch from API\nconst gasCostUsd = gasCostEth * ethPriceUsd;\n\n// Calculate net profit for $1000 trade\nconst tradeAmount = 1000;\nconst grossProfit = (profitPercent / 100) * tradeAmount;\nconst netProfit = grossProfit - gasCostUsd;\nconst isProfitable = netProfit > 5; // $5 minimum profit threshold\n\nreturn [{\n  json: {\n    pair: pairInfo.pair,\n    buyExchange: lowest.exchange,\n    sellExchange: highest.exchange,\n    buyPrice: lowest.price,\n    sellPrice: highest.price,\n    profitPercent: Math.round(profitPercent * 100) / 100,\n    gasPrice: currentGasPrice,\n    gasCostUsd: Math.round(gasCostUsd * 100) / 100,\n    grossProfit: Math.round(grossProfit * 100) / 100,\n    netProfit: Math.round(netProfit * 100) / 100,\n    isProfitable: isProfitable,\n    timestamp: new Date().toISOString(),\n    allPrices: prices\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -784,
+        1168
+      ],
+      "id": "be8311a3-df58-4c7f-b58c-9772e1f4f994",
+      "name": "Calculate Arbitrage - API",
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/30 * * * * *"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -784,
+        1680
+      ],
+      "id": "729c13cc-d86f-4d5c-941f-9fd2224ae1ea",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "jsCode": "return [\n  {\n    json: {\n      symbol: \"WETH\",\n      address: \"0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2\",\n      pair: \"ETH/USDC\",\n      usdcAddress: \"0xA0b86a33E6417c4f5Bd6c08A26c0a5b9CA6f8B00\"\n    }\n  },\n  {\n    json: {\n      symbol: \"WBTC\",\n      address: \"0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599\",\n      pair: \"WBTC/USDC\",\n      usdcAddress: \"0xA0b86a33E6417c4f5Bd6c08A26c0a5b9CA6f8B00\"\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -560,
+        1680
+      ],
+      "id": "67afe10d-6ae2-45bd-8a6d-b576ddf4d163",
+      "name": "Parse Pairs"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        -336,
+        1680
+      ],
+      "id": "ae5a8692-d837-41b3-875c-cdf36dc0be9b",
+      "name": "Loop Over Items"
+    },
+    {
+      "parameters": {
+        "jsCode": "const pairInfo = $json;\n\nlet basePrice = pairInfo.symbol === 'WETH' ? 2480 : (pairInfo.symbol === 'WBTC' ? 67800 : 100);\nconst variation = (Math.random() - 0.5) * 0.02;\nconst mockPrice = basePrice * (1 + variation);\n\nreturn [{\n  json: {\n    pair: pairInfo.pair,   // 🔑 explicitly carry forward\n    symbol: pairInfo.symbol,\n    exchange: \"Uniswap\",\n    priceUsd: mockPrice.toString()\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -112,
+        1392
+      ],
+      "id": "487ba0ad-0f72-4301-908e-5428640b199d",
+      "name": "Uniswap Price Demo"
+    },
+    {
+      "parameters": {
+        "jsCode": "const pairInfo = $json;\n\nlet basePrice = pairInfo.symbol === 'WETH' ? 2485 : 67850;\nconst variation = (Math.random() - 0.5) * 0.02;\nconst mockPrice = basePrice * (1 + variation);\n\nreturn [{\n  json: {\n    pair: pairInfo.pair,   // 🔑 explicitly carry forward\n    symbol: pairInfo.symbol,\n    exchange: \"SushiSwap\",\n    price: mockPrice.toString()\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -112,
+        1584
+      ],
+      "id": "2bf7626b-6e5d-4996-b036-c8fe74ef8fbe",
+      "name": "SushiSwap Price Demo"
+    },
+    {
+      "parameters": {
+        "jsCode": "const pairInfo = $json;\n\nlet basePrice = pairInfo.symbol === 'WETH' ? 2490 : 67900;\nconst variation = (Math.random() - 0.5) * 0.02;\nconst mockPrice = basePrice * (1 + variation);\n\nreturn [{\n  json: {\n    pair: pairInfo.pair,   // 🔑 explicitly carry forward\n    symbol: pairInfo.symbol,\n    exchange: \"1inch\",\n    toTokenAmount: (mockPrice * 1000000).toString(),\n    fromTokenAmount: \"1000000000000000000\"\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -112,
+        1776
+      ],
+      "id": "0a9db107-4d7a-4cde-b0bc-1fcee77179c4",
+      "name": "1Inch Price Demo"
+    },
+    {
+      "parameters": {
+        "jsCode": "// All data comes through $input\nconst allData = $input.all();\n\n// Find each piece of data by exchange name\nconst uniswapData = allData.find(item => item.json.exchange === \"Uniswap\");\nconst sushiData = allData.find(item => item.json.exchange === \"SushiSwap\"); \nconst oneinchData = allData.find(item => item.json.exchange === \"1inch\");\nconst gasData = allData.find(item => item.json.result);\n\n// Get pair info from any of the data items\nconst pairInfo = uniswapData.json;\n\nlet uniswapPrice = parseFloat(uniswapData.json.priceUsd || 0);\nlet sushiPrice = parseFloat(sushiData.json.price || 0);\n\n// FIX: Correct 1inch price calculation\nlet oneinchPrice = 0;\nif (oneinchData.json.toTokenAmount && oneinchData.json.fromTokenAmount) {\n  // Convert wei to normal units properly\n  const toAmount = parseFloat(oneinchData.json.toTokenAmount) / 1000000; // Divide by 1M not multiply\n  const fromAmount = parseFloat(oneinchData.json.fromTokenAmount) / 1e18; // Convert from wei\n  oneinchPrice = toAmount / fromAmount;\n}\n\nconst currentGasPrice = parseInt(gasData.json.result.ProposeGasPrice);\n\nconst prices = [];\nif (uniswapPrice > 0) prices.push({ exchange: 'Uniswap', price: uniswapPrice });\nif (sushiPrice > 0) prices.push({ exchange: 'SushiSwap', price: sushiPrice });\nif (oneinchPrice > 0) prices.push({ exchange: '1inch', price: oneinchPrice });\n\nif (prices.length < 2) {\n  return [{\n    json: {\n      error: 'Insufficient price data',\n      pair: pairInfo.pair,\n      symbol: pairInfo.symbol\n    }\n  }];\n}\n\nprices.sort((a, b) => a.price - b.price);\nconst lowest = prices[0];\nconst highest = prices[prices.length - 1];\n\nlet profitPercent = ((highest.price - lowest.price) / lowest.price) * 100;\n\n// FIX: Realistic trade amounts and calculations\nconst currentGasPrice_gwei = currentGasPrice;\nconst gasLimit = 150000;\nconst gasCostEth = (currentGasPrice_gwei * gasLimit) / 1e9;\nconst ethPriceUsd = pairInfo.symbol === \"WETH\" ? lowest.price : 2500; // Use realistic ETH price\nconst gasCostUsd = gasCostEth * ethPriceUsd;\n\n// FIX: Use reasonable trade amount\nconst tradeAmount = 1000; // $1000 trade\nconst grossProfit = (profitPercent / 100) * tradeAmount;\nconst netProfit = grossProfit - gasCostUsd;\n\nreturn [{\n  json: {\n    pair: pairInfo.pair,\n    symbol: pairInfo.symbol,\n    buyExchange: lowest.exchange,\n    sellExchange: highest.exchange,\n    buyPrice: lowest.price,\n    sellPrice: highest.price,\n    profitPercent: Math.round(profitPercent * 100) / 100,\n    gasPrice: currentGasPrice,\n    gasCostUsd: Math.round(gasCostUsd * 100) / 100,\n    grossProfit: Math.round(grossProfit * 100) / 100,\n    netProfit: Math.round(netProfit * 100) / 100,\n    isProfitable: netProfit > 5,\n    txHash: '0x' + (Math.random().toString(16).slice(2).padEnd(64,'0')),\n    executedAt: new Date().toISOString(),\n    success: netProfit > 5\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        336,
+        1680
+      ],
+      "id": "96997d93-b50f-4725-9771-ac43bc4bba6b",
+      "name": "Calculate Arbitrage"
+    },
+    {
+      "parameters": {
+        "jsCode": "const baseGasPrice = 25;\nconst variation = Math.random() * 20;\nconst currentGasPrice = Math.floor(baseGasPrice + variation);\nreturn [{ json: { result: { ProposeGasPrice: currentGasPrice.toString() } } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -112,
+        1968
+      ],
+      "id": "fe7bf247-5456-4b22-b022-e5b557f62f9b",
+      "name": "Get Gas Price Demo"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        560,
+        1872
+      ],
+      "id": "9db66e7f-3760-4455-95cb-4f886924037e",
+      "name": "All Results"
+    },
+    {
+      "parameters": {
+        "mode": "passThrough",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2,
+      "position": [
+        784,
+        1872
+      ],
+      "id": "50590d02-41e6-4b80-855c-91a56ff9832f",
+      "name": "Merge Results"
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "appybuVA6JzvODuVt",
+          "mode": "list",
+          "cachedResultName": "Arbitrage Bot",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblc31suoY5ijmSNE",
+          "mode": "list",
+          "cachedResultName": "Executed_Trades",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt/tblc31suoY5ijmSNE"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "pair": "={{ $json.pair }}",
+            "profit_amount": "={{ $json.netProfit }}",
+            "gas_used": "={{ $json.gasPrice * 120000 }}",
+            "tx_hash": "={{ $json.txHash }}",
+            "status": "={{ $json.success ? 'completed' : 'failed' }}",
+            "executed_at": "={{ $json.executedAt }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "pair",
+              "displayName": "pair",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "profit_amount",
+              "displayName": "profit_amount",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "gas_used",
+              "displayName": "gas_used",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "tx_hash",
+              "displayName": "tx_hash",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "completed",
+                  "value": "completed"
+                },
+                {
+                  "name": "failed",
+                  "value": "failed"
+                },
+                {
+                  "name": "pending",
+                  "value": "pending"
+                },
+                {
+                  "name": "status",
+                  "value": "status"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "executed_at",
+              "displayName": "executed_at",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        560,
+        1680
+      ],
+      "id": "188f6d0a-481c-4975-89c7-61e6c25a2d13",
+      "name": "Store Trade in Airtable1",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "Crv68RgcZ1H8DlUD",
+          "name": "arbitrage_airtable"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "numberInputs": 4
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        112,
+        1648
+      ],
+      "id": "aabd2245-d144-4a7f-986d-d2e090bfb3af",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "appybuVA6JzvODuVt",
+          "mode": "list",
+          "cachedResultName": "Arbitrage Bot",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblvphSZ03UMvKaGs",
+          "mode": "list",
+          "cachedResultName": "Opportunities",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt/tblvphSZ03UMvKaGs"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "is_profitable": "={{ $json.isProfitable }}",
+            "pair": "={{ $json.pair }}",
+            "buy_exchange": "={{ $json.buyExchange }}",
+            "buy_price": "={{ $json.buyPrice }}",
+            "sell_exchange": "={{ $json.sellExchange }}",
+            "sell_price": "={{ $json.sellPrice }}",
+            "profit_percent": "={{ $json.profitPercent }}",
+            "gas_price": "={{ $json.gasPrice }}",
+            "created_at": "={{ $json.executedAt }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "pair",
+              "displayName": "pair",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "buy_exchange",
+              "displayName": "buy_exchange",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "sell_exchange",
+              "displayName": "sell_exchange",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "buy_price",
+              "displayName": "buy_price",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "sell_price",
+              "displayName": "sell_price",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "profit_percent",
+              "displayName": "profit_percent",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "gas_price",
+              "displayName": "gas_price",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "is_profitable",
+              "displayName": "is_profitable",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "created_at",
+              "displayName": "created_at",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        560,
+        1488
+      ],
+      "id": "6303acaf-85ea-4504-a0de-5f1a6857afe1",
+      "name": "Store Opportunity in Airtable",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "Crv68RgcZ1H8DlUD",
+          "name": "arbitrage_airtable"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Get Uniswap Price": {
+      "main": [
+        []
+      ]
+    },
+    "Get SushiSwap Price": {
+      "main": [
+        []
+      ]
+    },
+    "Get 1inch Quote": {
+      "main": [
+        []
+      ]
+    },
+    "Get Gas Price": {
+      "main": [
+        []
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Parse Pairs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Pairs": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Uniswap Price Demo",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "SushiSwap Price Demo",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "1Inch Price Demo",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Gas Price Demo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Uniswap Price Demo": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SushiSwap Price Demo": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "1Inch Price Demo": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Get Gas Price Demo": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "Calculate Arbitrage": {
+      "main": [
+        [
+          {
+            "node": "Store Trade in Airtable1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "All Results",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Store Opportunity in Airtable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "All Results": {
+      "main": [
+        [
+          {
+            "node": "Merge Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Calculate Arbitrage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "staticData": null,
+  "tags": []
+}

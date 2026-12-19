@@ -1,0 +1,311 @@
+{
+  "id": "D9ExUg404Pwlk8h2",
+  "name": "[Arbitrage] Cross-DEX Monitor v1",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/30 * * * * *"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "e83c6de4-6fd3-4c29-8adf-19094446f1a7",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "7a1d9135-293e-4473-93de-ccc838d48243",
+              "name": "pairs",
+              "value": "[\n  {\n    \"symbol\": \"WETH\",\n    \"address\": \"0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2\",\n    \"pair\": \"ETH/USDC\",\n    \"usdcAddress\": \"0xA0b86a33E6417c4f5Bd6c08A26c0a5b9CA6f8B00\"\n  },\n  {\n    \"symbol\": \"WBTC\", \n    \"address\": \"0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599\",\n    \"pair\": \"WBTC/USDC\",\n    \"usdcAddress\": \"0xA0b86a33E6417c4f5Bd6c08A26c0a5b9CA6f8B00\"\n  }\n]",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ],
+      "id": "62501b94-e815-43ad-9f0b-8735f19f38aa",
+      "name": "Edit Fields",
+      "alwaysOutputData": true,
+      "notes": "The JSON array in the \"Value\" field contains our trading pair configuration"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        440,
+        0
+      ],
+      "id": "6e01b415-7c1e-4551-af17-fac08b899206",
+      "name": "Loop Over Items"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "name": "Replace Me",
+      "typeVersion": 1,
+      "position": [
+        660,
+        20
+      ],
+      "id": "f306cc24-3658-4f08-af7f-d0ab902e3245"
+    },
+    {
+      "parameters": {
+        "url": "https://api.thegraph.com/subgraphs/name/uniswap/uniswap-v3",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"query\": \"query GetPool($token0: String!, $token1: String!) { pools(where: {token0: $token0, token1: $token1}, orderBy: totalValueLockedUSD, orderDirection: desc, first: 1) { id token0Price token1Price totalValueLockedUSD volumeUSD } }\",\n  \"variables\": {\n    \"token0\": \"{{ $json.address }}\",\n    \"token1\": \"{{ $json.usdcAddress }}\"\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        -140
+      ],
+      "id": "4e026ef3-57a6-43cd-9bdd-a3916cd0b54a",
+      "name": "Get Uniswap Price"
+    },
+    {
+      "parameters": {
+        "url": "https://api.sushi.com/v1/pools",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "chainId",
+              "value": "1"
+            },
+            {
+              "name": "token0",
+              "value": "={{ $json.address }}"
+            },
+            {
+              "name": "token1",
+              "value": "={{ $json.usdcAddress }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        -140
+      ],
+      "id": "8af550e2-1348-4d12-84cd-6c1dc12c5501",
+      "name": "Get SushiSwap Price"
+    },
+    {
+      "parameters": {
+        "url": "https://api.1inch.io/v5.0/1/quote",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "fromTokenAddress",
+              "value": "={{ $json.address }}"
+            },
+            {
+              "name": "toTokenAddress",
+              "value": "={{ $json.usdcAddress }}"
+            },
+            {
+              "name": "amount",
+              "value": "1000000000000000000"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1080,
+        -140
+      ],
+      "id": "17d60550-a73c-448e-8b05-6ea9cb38f9b5",
+      "name": "Get 1inch Quote"
+    },
+    {
+      "parameters": {
+        "options": {},
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "module",
+              "value": "gastracker"
+            },
+            {
+              "name": "action",
+              "value": "gasoracle"
+            },
+            {
+              "name": "apikey",
+              "value": "YOUR_ETHERSCAN_API_KEY"
+            }
+          ]
+        },
+        "sendQuery": true,
+        "url": "https://api.etherscan.io/api"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1280,
+        -140
+      ],
+      "id": "c17cd4da-f065-45b0-8005-7221500a8bdb",
+      "name": "Get Gas Price"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get data from previous nodes\nconst uniswapData = $node[\"Get Uniswap Price\"].json;\nconst sushiData = $node[\"Get SushiSwap Price\"].json;\nconst oneinchData = $node[\"Get 1inch Quote\"].json;\nconst gasData = $node[\"Get Gas Price\"].json;\nconst pairInfo = $node[\"Split In Batches\"].json;\n\nconsole.log('Uniswap data:', uniswapData);\nconsole.log('Sushi data:', sushiData);\nconsole.log('1inch data:', oneinchData);\n\n// Extract prices safely\nlet uniswapPrice = 0;\nlet sushiPrice = 0;\nlet oneinchPrice = 0;\n\n// Parse Uniswap price\nif (uniswapData.data && uniswapData.data.pools && uniswapData.data.pools.length > 0) {\n  uniswapPrice = parseFloat(uniswapData.data.pools[0].token0Price);\n}\n\n// Parse SushiSwap price  \nif (sushiData.pools && sushiData.pools.length > 0) {\n  sushiPrice = parseFloat(sushiData.pools[0].price);\n}\n\n// Parse 1inch price\nif (oneinchData.toTokenAmount && oneinchData.fromTokenAmount) {\n  oneinchPrice = parseFloat(oneinchData.toTokenAmount) / parseFloat(oneinchData.fromTokenAmount);\n}\n\n// Get gas price\nconst currentGasPrice = gasData.result ? parseInt(gasData.result.ProposeGasPrice) : 30;\n\n// Create price array with valid prices only\nconst prices = [];\nif (uniswapPrice > 0) prices.push({ exchange: 'Uniswap', price: uniswapPrice });\nif (sushiPrice > 0) prices.push({ exchange: 'SushiSwap', price: sushiPrice });\nif (oneinchPrice > 0) prices.push({ exchange: '1inch', price: oneinchPrice });\n\nif (prices.length < 2) {\n  return [{\n    json: {\n      error: 'Insufficient price data',\n      pair: pairInfo.pair,\n      pricesFound: prices.length\n    }\n  }];\n}\n\n// Find arbitrage opportunity\nprices.sort((a, b) => a.price - b.price);\nconst lowest = prices[0];\nconst highest = prices[prices.length - 1];\n\n// Calculate profit percentage\nconst priceDiff = highest.price - lowest.price;\nconst profitPercent = (priceDiff / lowest.price) * 100;\n\n// Estimate transaction costs\nconst gasLimit = 150000;\nconst gasCostEth = (currentGasPrice * gasLimit) / 1e9;\nconst ethPriceUsd = 1850; // Fixed for demo - could fetch from API\nconst gasCostUsd = gasCostEth * ethPriceUsd;\n\n// Calculate net profit for $1000 trade\nconst tradeAmount = 1000;\nconst grossProfit = (profitPercent / 100) * tradeAmount;\nconst netProfit = grossProfit - gasCostUsd;\nconst isProfitable = netProfit > 5; // $5 minimum profit threshold\n\nreturn [{\n  json: {\n    pair: pairInfo.pair,\n    buyExchange: lowest.exchange,\n    sellExchange: highest.exchange,\n    buyPrice: lowest.price,\n    sellPrice: highest.price,\n    profitPercent: Math.round(profitPercent * 100) / 100,\n    gasPrice: currentGasPrice,\n    gasCostUsd: Math.round(gasCostUsd * 100) / 100,\n    grossProfit: Math.round(grossProfit * 100) / 100,\n    netProfit: Math.round(netProfit * 100) / 100,\n    isProfitable: isProfitable,\n    timestamp: new Date().toISOString(),\n    allPrices: prices\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1500,
+        -140
+      ],
+      "id": "cdc2a153-2427-441a-a10a-017aa2421778",
+      "name": "Calculate Arbitrage"
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items": {
+      "main": [
+        [
+          {
+            "node": "Get Uniswap Price",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Replace Me",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Replace Me": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Uniswap Price": {
+      "main": [
+        [
+          {
+            "node": "Get SushiSwap Price",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get SushiSwap Price": {
+      "main": [
+        [
+          {
+            "node": "Get 1inch Quote",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get 1inch Quote": {
+      "main": [
+        [
+          {
+            "node": "Get Gas Price",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Gas Price": {
+      "main": [
+        [
+          {
+            "node": "Calculate Arbitrage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "staticData": null,
+  "tags": []
+}

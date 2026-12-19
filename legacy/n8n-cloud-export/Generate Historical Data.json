@@ -1,0 +1,801 @@
+{
+  "id": "CpiBg89Kmq4JoDH7",
+  "name": "[Arbitrage] Generate Historical Data",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -608,
+        -192
+      ],
+      "id": "64d53778-8267-4bb2-8ae6-b15cde31e273",
+      "name": "When clicking 'Execute workflow'"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Script to generate realistic historical data for ML training\n// Run this in a Code node and then save to Airtable\n\nfunction generateHistoricalData() {\n  const records = [];\n  const startDate = new Date('2025-09-10');\n  const exchanges = ['Uniswap', 'SushiSwap', '1inch', 'OKX DEX', 'Kraken'];\n  const pairs = ['ETH/USDC', 'WBTC/USDC'];\n  \n  // Generate 30 days of data\n  for (let day = 0; day < 30; day++) {\n    const currentDate = new Date(startDate);\n    currentDate.setDate(startDate.getDate() + day);\n    \n    // Generate 20-80 opportunities per day\n    const opportunitiesPerDay = Math.floor(Math.random() * 60) + 20;\n    \n    for (let i = 0; i < opportunitiesPerDay; i++) {\n      const hour = Math.floor(Math.random() * 24);\n      const minute = Math.floor(Math.random() * 60);\n      const timestamp = new Date(currentDate);\n      timestamp.setHours(hour, minute, 0, 0);\n      \n      const pair = pairs[Math.floor(Math.random() * pairs.length)];\n      const buyExchange = exchanges[Math.floor(Math.random() * exchanges.length)];\n      let sellExchange = exchanges[Math.floor(Math.random() * exchanges.length)];\n      while (sellExchange === buyExchange) {\n        sellExchange = exchanges[Math.floor(Math.random() * exchanges.length)];\n      }\n      \n      // Realistic price ranges\n      const basePrice = pair === 'ETH/USDC' ? 2400 + Math.random() * 200 : 42000 + Math.random() * 3000;\n      const spread = Math.random() * 2; // 0-2% spread\n      const buyPrice = basePrice * (1 - spread / 200);\n      const sellPrice = basePrice * (1 + spread / 200);\n      \n      // Gas varies throughout the day (higher during US hours)\n      const gasBase = 20 + Math.abs(12 - hour) * 2;\n      const gasPrice = gasBase + Math.random() * 15;\n      const gasCostUsd = (gasPrice * 200000 / 1e9) * 2500; // Assuming ETH = $2500\n      \n      // Calculate realistic profit\n      const tradeSize = 1000;\n      const profitPercent = spread;\n      const grossProfit = (profitPercent / 100) * tradeSize;\n      const netProfit = grossProfit - gasCostUsd;\n      \n      // Execution logic based on profit threshold\n      const threshold = 0.5 + (gasPrice / 100); // Dynamic threshold\n      const shouldExecute = profitPercent >= threshold && netProfit > 5;\n      \n      // ML threshold (gradually improves over time)\n      const mlThreshold = 0.5 - (day * 0.01); // Gets better with more data\n      const mlConfidence = Math.min(0.9, 0.3 + (day * 0.02));\n      \n      // Determine execution window based on gas\n      let executionWindow;\n      if (gasPrice < 25) executionWindow = 'Optimal';\n      else if (gasPrice < 35) executionWindow = 'Good';\n      else if (gasPrice < 50) executionWindow = 'Poor';\n      else executionWindow = 'Avoid';\n      \n      const record = {\n        timestamp: timestamp.toISOString(),\n        pair: pair,\n        profit_potential: parseFloat(profitPercent.toFixed(2)),\n        buy_exchange: buyExchange,\n        sell_exchange: sellExchange,\n        buy_price: parseFloat(buyPrice.toFixed(2)),\n        sell_price: parseFloat(sellPrice.toFixed(2)),\n        gas_cost_usd: parseFloat(gasCostUsd.toFixed(2)),\n        net_profit_estimate: parseFloat(netProfit.toFixed(2)),\n        execution_status: shouldExecute ? 'Executed' : 'Skipped',\n        skip_reason: shouldExecute \n          ? `Profitable trade executed (${profitPercent.toFixed(2)}%)` \n          : netProfit < 0 ? 'Gas cost too high' : 'Below profit threshold',\n        execution_window: executionWindow,\n        dynamic_threshold: parseFloat(mlThreshold.toFixed(2)),\n        optimization_age: `${Math.floor(Math.random() * 60)} minutes`,\n        opportunity_type: netProfit > 50 ? 'High Profit' : \n                         netProfit > 10 ? 'Medium Profit' : \n                         netProfit > 0 ? 'Low Profit' : 'Gas Too High',\n        risk_status: 'Safe',\n        risk_adjusted_trade_size: 1000,\n        trading_allowed: true,\n        paper_trade_executed: shouldExecute,\n        trade_amount_usd: shouldExecute ? 1000 : 0,\n        slippage_cost: shouldExecute ? parseFloat((tradeSize * 0.001).toFixed(2)) : 0,\n        realized_profit: shouldExecute ? parseFloat((netProfit - 1).toFixed(2)) : 0,\n        paper_trade_success: shouldExecute && netProfit > 0,\n        return_on_investment: shouldExecute ? parseFloat((netProfit / tradeSize * 100).toFixed(2)) : 0,\n        is_winning_trade: shouldExecute && netProfit > 0\n      };\n      \n      records.push(record);\n    }\n  }\n  \n  // Sort by timestamp\n  records.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));\n  \n  // Calculate daily summaries\n  const dailySummaries = {};\n  records.forEach(record => {\n    const date = record.timestamp.split('T')[0];\n    if (!dailySummaries[date]) {\n      dailySummaries[date] = {\n        date: date + 'T00:00:00.000Z',\n        total_opportunites: 0,\n        profitable_count: 0,\n        total_profit_usd: 0,\n        total_gas_cost: 0,\n        executed_count: 0,\n        best_profit: 0,\n        pairs: {}\n      };\n    }\n    \n    const summary = dailySummaries[date];\n    summary.total_opportunites++;\n    \n    if (record.net_profit_estimate > 0) {\n      summary.profitable_count++;\n    }\n    \n    if (record.execution_status === 'Executed') {\n      summary.executed_count++;\n      summary.total_profit_usd += record.realized_profit || 0;\n      summary.best_profit = Math.max(summary.best_profit, record.realized_profit || 0);\n    }\n    \n    summary.total_gas_cost += record.gas_cost_usd;\n    \n    // Track best pair\n    if (!summary.pairs[record.pair]) {\n      summary.pairs[record.pair] = 0;\n    }\n    summary.pairs[record.pair] += record.realized_profit || 0;\n  });\n  \n  // Format daily summaries for Daily_Performance table\n  const dailyPerformance = Object.values(dailySummaries).map(summary => {\n    const bestPair = Object.entries(summary.pairs)\n      .sort((a, b) => b[1] - a[1])[0];\n    \n    return {\n      date: summary.date,\n      total_opportunites: summary.total_opportunites,\n      profitable_count: summary.profitable_count,\n      total_profit_usd: parseFloat(summary.total_profit_usd.toFixed(2)),\n      avg_gas_cost: parseFloat((summary.total_gas_cost / summary.total_opportunites).toFixed(2)),\n      success_rate: parseFloat((summary.executed_count / summary.total_opportunites * 100).toFixed(1)),\n      best_pair: bestPair ? bestPair[0] : 'None',\n      highest_profit: parseFloat(summary.best_profit.toFixed(2))\n    };\n  });\n  \n  return {\n    opportunities: records,\n    dailyPerformance: dailyPerformance,\n    summary: {\n      totalRecords: records.length,\n      totalDays: Object.keys(dailySummaries).length,\n      totalExecuted: records.filter(r => r.execution_status === 'Executed').length,\n      totalProfit: records.reduce((sum, r) => sum + (r.realized_profit || 0), 0).toFixed(2),\n      avgDailyProfit: (records.reduce((sum, r) => sum + (r.realized_profit || 0), 0) / 30).toFixed(2)\n    }\n  };\n}\n\n// Generate the data\nconst historicalData = generateHistoricalData();\n\n// Return formatted for Airtable import\nreturn [\n  {\n    json: {\n      Real_Time_Monitor: historicalData.opportunities.slice(0, 100), // First 100 for testing\n      Daily_Performance: historicalData.dailyPerformance,\n      Summary: historicalData.summary,\n      Instructions: \"Import Real_Time_Monitor records to your Real_Time_Monitor table, and Daily_Performance records to your Daily_Performance table\"\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -384,
+        -192
+      ],
+      "id": "98b40ecd-8faa-47b1-897a-3ccb9fc6edd4",
+      "name": "Historical Data Generator"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Split Data - Single output with type markers for Switch node routing\nconst items = $input.all();\n\nif (!items || items.length === 0) {\n  throw new Error('No input data received');\n}\n\nconst inputData = items[0].json;\n\n// Extract the arrays\nconst opportunities = inputData.Real_Time_Monitor || [];\nconst dailyPerformance = inputData.Daily_Performance || [];\n\nconsole.log(`Processing data for Switch routing:`);\nconsole.log(`- ${opportunities.length} opportunity records`);\nconsole.log(`- ${dailyPerformance.length} daily performance records`);\n\n// Combine all records with a _recordType marker\nconst allRecords = [];\n\n// Add all opportunities with type marker\nopportunities.forEach(record => {\n  allRecords.push({\n    json: {\n      ...record,\n      _recordType: 'opportunity'  // This is what the Switch will check\n    }\n  });\n});\n\n// Add all daily performance records with type marker\ndailyPerformance.forEach(record => {\n  allRecords.push({\n    json: {\n      ...record,\n      _recordType: 'daily_performance'  // This is what the Switch will check\n    }\n  });\n});\n\nconsole.log(`Total records with type markers: ${allRecords.length}`);\n\n// Return single output - all records with type markers\nreturn allRecords;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -160,
+        -192
+      ],
+      "id": "37fa0479-fc24-4e0a-a02a-07b3389f64c1",
+      "name": "Split Data"
+    },
+    {
+      "parameters": {
+        "batchSize": 10,
+        "options": {
+          "reset": false
+        }
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        288,
+        -288
+      ],
+      "id": "e1249042-86fd-47f8-a18e-1dceeca09a9f",
+      "name": "Loop Over Items"
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "appybuVA6JzvODuVt",
+          "mode": "list",
+          "cachedResultName": "Arbitrage Bot",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblTi1hnwjHoJIEG9",
+          "mode": "list",
+          "cachedResultName": "Real_Time_Monitor",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt/tblTi1hnwjHoJIEG9"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "trading_allowed": false,
+            "paper_trade_executed": false,
+            "paper_trade_success": false,
+            "is_winning_trade": false,
+            "profit_potential": 0,
+            "buy_price": 0,
+            "sell_price": 0,
+            "gas_cost_usd": 0,
+            "net_profit_estimate": 0,
+            "dynamic_threshold": 0,
+            "risk_adjusted_trade_size": 0,
+            "trade_amount_usd": 0,
+            "trade_amount_usd copy": 0,
+            "slippage_cost": 0,
+            "realized_profit": 0,
+            "return_on_investment": 0
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "timestamp",
+              "displayName": "timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "pair",
+              "displayName": "pair",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "profit_potential",
+              "displayName": "profit_potential",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "opportunity_type",
+              "displayName": "opportunity_type",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "Optimal",
+                  "value": "Optimal"
+                },
+                {
+                  "name": "Good",
+                  "value": "Good"
+                },
+                {
+                  "name": "Poor",
+                  "value": "Poor"
+                },
+                {
+                  "name": "Avoid",
+                  "value": "Avoid"
+                },
+                {
+                  "name": "High Profit",
+                  "value": "High Profit"
+                },
+                {
+                  "name": "Medium Profit",
+                  "value": "Medium Profit"
+                },
+                {
+                  "name": "Low Profit",
+                  "value": "Low Profit"
+                },
+                {
+                  "name": "Gas Too High",
+                  "value": "Gas Too High"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "buy_exchange",
+              "displayName": "buy_exchange",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "sell_exchange",
+              "displayName": "sell_exchange",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "buy_price",
+              "displayName": "buy_price",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "sell_price",
+              "displayName": "sell_price",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "gas_cost_usd",
+              "displayName": "gas_cost_usd",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "net_profit_estimate",
+              "displayName": "net_profit_estimate",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "execution_status",
+              "displayName": "execution_status",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "Executed",
+                  "value": "Executed"
+                },
+                {
+                  "name": "Skipped",
+                  "value": "Skipped"
+                },
+                {
+                  "name": "Pending",
+                  "value": "Pending"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "skip_reason",
+              "displayName": "skip_reason",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "execution_window",
+              "displayName": "execution_window",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "Optimal",
+                  "value": "Optimal"
+                },
+                {
+                  "name": "Good",
+                  "value": "Good"
+                },
+                {
+                  "name": "Poor",
+                  "value": "Poor"
+                },
+                {
+                  "name": "Avoid",
+                  "value": "Avoid"
+                },
+                {
+                  "name": "Unknown",
+                  "value": "Unknown"
+                },
+                {
+                  "name": " got 0.12%)",
+                  "value": " got 0.12%)"
+                },
+                {
+                  "name": " got 0.19%)",
+                  "value": " got 0.19%)"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "dynamic_threshold",
+              "displayName": "dynamic_threshold",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "optimization_age",
+              "displayName": "optimization_age",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "risk_status",
+              "displayName": "risk_status",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "Safe",
+                  "value": "Safe"
+                },
+                {
+                  "name": "Warning",
+                  "value": "Warning"
+                },
+                {
+                  "name": "Critical",
+                  "value": "Critical"
+                },
+                {
+                  "name": "Halted",
+                  "value": "Halted"
+                },
+                {
+                  "name": "Unknown",
+                  "value": "Unknown"
+                },
+                {
+                  "name": "750",
+                  "value": "750"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "risk_adjusted_trade_size",
+              "displayName": "risk_adjusted_trade_size",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "trading_allowed",
+              "displayName": "trading_allowed",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "paper_trade_executed",
+              "displayName": "paper_trade_executed",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "trade_amount_usd",
+              "displayName": "trade_amount_usd",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "trade_amount_usd copy",
+              "displayName": "trade_amount_usd copy",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "slippage_cost",
+              "displayName": "slippage_cost",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "realized_profit",
+              "displayName": "realized_profit",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "paper_trade_success",
+              "displayName": "paper_trade_success",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "return_on_investment",
+              "displayName": "return_on_investment",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "is_winning_trade",
+              "displayName": "is_winning_trade",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        512,
+        -288
+      ],
+      "id": "e06bf0ec-50fc-4d6f-a635-7562555f4f17",
+      "name": "Real_Time_Monitor",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "Crv68RgcZ1H8DlUD",
+          "name": "arbitrage_airtable"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "appybuVA6JzvODuVt",
+          "mode": "list",
+          "cachedResultName": "Arbitrage Bot",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblqnzuGWSvyN5vyn",
+          "mode": "list",
+          "cachedResultName": "Daily_Performance",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt/tblqnzuGWSvyN5vyn"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "total_opportunites": 0,
+            "profitable_count": 0,
+            "total_profit_usd": 0,
+            "avg_gas_cost": 0,
+            "success_rate": 0,
+            "highest_profit": 0
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "date",
+              "displayName": "date",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "total_opportunites",
+              "displayName": "total_opportunites",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "profitable_count",
+              "displayName": "profitable_count",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "total_profit_usd",
+              "displayName": "total_profit_usd",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "avg_gas_cost",
+              "displayName": "avg_gas_cost",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "success_rate",
+              "displayName": "success_rate",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "best_pair",
+              "displayName": "best_pair",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "highest_profit",
+              "displayName": "highest_profit",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        288,
+        -96
+      ],
+      "id": "394d1b0d-5cd2-4a40-9aff-2d639a9e6ffd",
+      "name": "Daily_Performance",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "Crv68RgcZ1H8DlUD",
+          "name": "arbitrage_airtable"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json[\"_recordType\"] }}",
+                    "rightValue": "opportunity",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "e7c97648-a782-4329-bed4-55560039c18f"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "opportunities"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "51b38f66-27c4-4518-9cfb-2e20b58bae70",
+                    "leftValue": "={{ $json[\"_recordType\"] }}",
+                    "rightValue": "daily_performance",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "daily"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        64,
+        -192
+      ],
+      "id": "6d3e641d-7e01-4aba-add4-fe03e02b88d8",
+      "name": "Switch"
+    }
+  ],
+  "connections": {
+    "When clicking 'Execute workflow'": {
+      "main": [
+        [
+          {
+            "node": "Historical Data Generator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Historical Data Generator": {
+      "main": [
+        [
+          {
+            "node": "Split Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Data": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Real_Time_Monitor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Real_Time_Monitor": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Daily_Performance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily_Performance": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "staticData": null,
+  "tags": []
+}

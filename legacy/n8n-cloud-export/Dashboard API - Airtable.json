@@ -1,0 +1,230 @@
+{
+  "id": "QSx8nIbIyatm3iT3",
+  "name": "[Arbitrage] Dashboard API - Airtable",
+  "nodes": [
+    {
+      "parameters": {
+        "html": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Cross-DEX Arbitrage Dashboard</title>\n    <link href=\"https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.0/css/bootstrap.min.css\" rel=\"stylesheet\">\n    <link href=\"https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css\" rel=\"stylesheet\">\n    <style>\n        body { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); min-height: 100vh; }\n        .dashboard-container { background: rgba(255,255,255,0.95); backdrop-filter: blur(20px); border-radius: 20px; margin: 20px; }\n        .metric-card { background: white; border-radius: 15px; padding: 1.5rem; box-shadow: 0 5px 15px rgba(0,0,0,0.08); }\n        .metric-value { font-size: 2.5rem; font-weight: 700; }\n        .opportunity-card { border-left: 4px solid #059669; background: white; border-radius: 10px; padding: 1rem; margin-bottom: 1rem; }\n        .profit-badge { background: linear-gradient(135deg, #059669, #10b981); color: white; padding: 0.25rem 0.75rem; border-radius: 20px; }\n        .status-indicator { width: 12px; height: 12px; border-radius: 50%; display: inline-block; animation: pulse 2s infinite; }\n        .status-active { background: #059669; }\n        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }\n    </style>\n</head>\n<body>\n    <div class=\"container-fluid dashboard-container\">\n        <div class=\"row p-4\">\n            <div class=\"col-12\">\n                <div class=\"d-flex justify-content-between align-items-center mb-4\">\n                    <div>\n                        <h1 class=\"h3 mb-0\">Cross-DEX Arbitrage Dashboard</h1>\n                        <p class=\"text-muted\">Real-time monitoring powered by n8n & Airtable</p>\n                    </div>\n                    <div>\n                        <button class=\"btn btn-primary\" onclick=\"location.reload()\">\n                            <i class=\"fas fa-sync-alt me-2\"></i>Refresh\n                        </button>\n                    </div>\n                </div>\n                \n                <!-- Metrics Row -->\n                <div class=\"row mb-4\">\n                    <div class=\"col-md-3 mb-3\">\n                        <div class=\"metric-card\">\n                            <div class=\"metric-value text-success\">${{ $json.metrics.total_profit }}</div>\n                            <div class=\"text-muted\">Total Profit</div>\n                        </div>\n                    </div>\n                    <div class=\"col-md-3 mb-3\">\n                        <div class=\"metric-card\">\n                            <div class=\"metric-value text-primary\">{{ $json.metrics.opportunities_count }}</div>\n                            <div class=\"text-muted\">Opportunities</div>\n                        </div>\n                    </div>\n                    <div class=\"col-md-3 mb-3\">\n                        <div class=\"metric-card\">\n                            <div class=\"metric-value text-warning\">{{ $json.metrics.trades_executed }}</div>\n                            <div class=\"text-muted\">Trades Executed</div>\n                        </div>\n                    </div>\n                    <div class=\"col-md-3 mb-3\">\n                        <div class=\"metric-card\">\n                            <div class=\"metric-value\">{{ $json.metrics.current_gas_price }} gwei</div>\n                            <div class=\"text-muted\">Current Gas</div>\n                        </div>\n                    </div>\n                </div>\n                \n                <!-- Opportunities Section -->\n                <div class=\"row\">\n                    <div class=\"col-md-8\">\n                        <div class=\"metric-card\">\n                            <h5 class=\"mb-3\">Live Opportunities</h5>\n                            <div id=\"opportunities-list\">\n                                {{ #each $json.opportunities }}\n                                <div class=\"opportunity-card\">\n                                    <div class=\"d-flex justify-content-between align-items-center\">\n                                        <div>\n                                            <h6 class=\"mb-1\">{{ this.pair }}</h6>\n                                            <div class=\"d-flex gap-3 mb-1\">\n                                                <small>Buy: <strong>{{ this.buy_exchange }}</strong> ${{ this.buy_price }}</small>\n                                                <small>Sell: <strong>{{ this.sell_exchange }}</strong> ${{ this.sell_price }}</small>\n                                            </div>\n                                            <small class=\"text-muted\">{{ this.created_at }}</small>\n                                        </div>\n                                        <div>\n                                            <span class=\"profit-badge\">{{ this.profit_percent }}%</span>\n                                        </div>\n                                    </div>\n                                </div>\n                                {{ /each }}\n                            </div>\n                        </div>\n                    </div>\n                    <div class=\"col-md-4\">\n                        <div class=\"metric-card\">\n                            <h5 class=\"mb-3\">System Status</h5>\n                            <div class=\"d-flex align-items-center mb-3\">\n                                <span class=\"status-indicator status-active me-2\"></span>\n                                <span>n8n Workflow: <strong>Running</strong></span>\n                            </div>\n                            <div class=\"d-flex align-items-center mb-3\">\n                                <span class=\"status-indicator status-active me-2\"></span>\n                                <span>Airtable: <strong>Connected</strong></span>\n                            </div>\n                        </div>\n                    </div>\n                </div>\n            </div>\n        </div>\n    </div>\n\n    <script src=\"https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.0/js/bootstrap.bundle.min.js\"></script>\n    <script>\n        setTimeout(() => location.reload(), 30000);\n    </script>\n</body>\n</html>"
+      },
+      "type": "n8n-nodes-base.html",
+      "typeVersion": 1.2,
+      "position": [
+        672,
+        96
+      ],
+      "id": "4dea2156-118e-49d6-8cf6-ffe52ffca564",
+      "name": "Dashboard HTML"
+    },
+    {
+      "parameters": {
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html"
+              }
+            ]
+          },
+          "responseKey": "={{ $json }}"
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        896,
+        96
+      ],
+      "id": "e0d0ed19-fcb6-4208-87ba-87cfe1a02536",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const opportunities = $node[\"Get Recent Opportunities\"].json || [];\nconst trades = $node[\"Get Recent Trades\"].json || [];\n\n// Calculate metrics from Airtable data\nconst totalProfit = trades.reduce((sum, trade) => {\n  return sum + (parseFloat(trade.fields.profit_amount) || 0);\n}, 0);\n\nconst opportunitiesCount = opportunities.length;\nconst tradesExecuted = trades.filter(trade => trade.fields.status === 'completed').length;\n\n// Get latest gas price from opportunities\nconst latestOpportunity = opportunities.find(opp => opp.fields.gas_price);\nconst currentGasPrice = latestOpportunity ? latestOpportunity.fields.gas_price : 30;\n\nreturn [{\n  json: {\n    opportunities: opportunities.map(opp => ({\n      id: opp.id,\n      pair: opp.fields.pair,\n      buy_exchange: opp.fields.buy_exchange,\n      sell_exchange: opp.fields.sell_exchange,\n      buy_price: opp.fields.buy_price,\n      sell_price: opp.fields.sell_price,\n      profit_percent: opp.fields.profit_percent,\n      gas_price: opp.fields.gas_price,\n      is_profitable: opp.fields.is_profitable,\n      created_at: opp.fields.created_at\n    })),\n    trades: trades.map(trade => ({\n      id: trade.id,\n      pair: trade.fields.pair,\n      profit_amount: trade.fields.profit_amount,\n      gas_used: trade.fields.gas_used,\n      tx_hash: trade.fields.tx_hash,\n      status: trade.fields.status,\n      executed_at: trade.fields.executed_at\n    })),\n    metrics: {\n      total_profit: Math.round(totalProfit * 100) / 100,\n      opportunities_count: opportunitiesCount,\n      trades_executed: tradesExecuted,\n      current_gas_price: currentGasPrice\n    },\n    timestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        96
+      ],
+      "id": "57c9ff6c-08ca-4a2f-a550-e56ad5d7f144",
+      "name": "Calculate Metrics"
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "appybuVA6JzvODuVt",
+          "mode": "list",
+          "cachedResultName": "Arbitrage Bot",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblc31suoY5ijmSNE",
+          "mode": "list",
+          "cachedResultName": "Executed_Trades",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt/tblc31suoY5ijmSNE"
+        },
+        "filterByFormula": "IS_AFTER({executed_at}, DATEADD(NOW(), -24, 'hour'))",
+        "returnAll": false,
+        "limit": 10,
+        "options": {},
+        "sort": {
+          "property": [
+            {
+              "field": "executed_at",
+              "direction": "desc"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        224,
+        192
+      ],
+      "id": "226a11b3-35ba-4c54-aa2c-6ecbefc223b7",
+      "name": "Get Recent Trades",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "Crv68RgcZ1H8DlUD",
+          "name": "arbitrage_airtable"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "appybuVA6JzvODuVt",
+          "mode": "list",
+          "cachedResultName": "Arbitrage Bot",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblvphSZ03UMvKaGs",
+          "mode": "list",
+          "cachedResultName": "Opportunities",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt/tblvphSZ03UMvKaGs"
+        },
+        "filterByFormula": "IS_AFTER({created_at}, DATEADD(NOW(), -1, 'hour'))",
+        "returnAll": false,
+        "limit": 20,
+        "options": {},
+        "sort": {
+          "property": [
+            {
+              "field": "created_at",
+              "direction": "desc"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        224,
+        0
+      ],
+      "id": "9c969d7b-da9f-4f7e-8f9f-955efabb44c0",
+      "name": "Get Recent Opportunities",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "Crv68RgcZ1H8DlUD",
+          "name": "arbitrage_airtable"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "path": "dashboard-data",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        96
+      ],
+      "id": "83442abb-4926-4c42-8214-264b2ed65d32",
+      "name": "https://velobpa.app.n8n.cloud/webhook-test/dashboard-data",
+      "webhookId": "b610b820-f113-4b70-9db2-e877dbdf2550"
+    }
+  ],
+  "connections": {
+    "Dashboard HTML": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Metrics": {
+      "main": [
+        [
+          {
+            "node": "Dashboard HTML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Recent Trades": {
+      "main": [
+        [
+          {
+            "node": "Calculate Metrics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Recent Opportunities": {
+      "main": [
+        [
+          {
+            "node": "Calculate Metrics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "https://velobpa.app.n8n.cloud/webhook-test/dashboard-data": {
+      "main": [
+        [
+          {
+            "node": "Get Recent Opportunities",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Recent Trades",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "staticData": null,
+  "tags": []
+}

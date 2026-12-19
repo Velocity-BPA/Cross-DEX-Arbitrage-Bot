@@ -1,0 +1,308 @@
+{
+  "id": "spkdPlYl0R5rBgaF",
+  "name": "[Arbitrage] Frontend Host",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "/dashboard-old",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -192,
+        144
+      ],
+      "id": "2798d01b-bf7d-45e5-a55f-c4c8a437fa96",
+      "name": "Webhook",
+      "webhookId": "dashboard-webhook-id"
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "appybuVA6JzvODuVt",
+          "mode": "list",
+          "cachedResultName": "Arbitrage Bot"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblTi1hnwjHoJIEG9",
+          "mode": "list",
+          "cachedResultName": "Real_Time_Monitor"
+        },
+        "returnAll": false,
+        "limit": 20,
+        "options": {},
+        "sort": {
+          "property": [
+            {
+              "field": "timestamp",
+              "direction": "desc"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        112,
+        32
+      ],
+      "id": "892ad4e7-2eb0-475b-9247-7d267c80e853",
+      "name": "Get Recent Opportunities",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "Crv68RgcZ1H8DlUD",
+          "name": "arbitrage_airtable"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "appybuVA6JzvODuVt",
+          "mode": "list",
+          "cachedResultName": "Arbitrage Bot"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblQdYab6nnmsBSzv",
+          "mode": "list",
+          "cachedResultName": "Risk_Management"
+        },
+        "returnAll": false,
+        "limit": 1,
+        "options": {},
+        "sort": {
+          "property": [
+            {
+              "field": "timestamp",
+              "direction": "desc"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        112,
+        144
+      ],
+      "id": "83ac19a6-52e0-4436-85b4-02baba774aad",
+      "name": "Get Current Risk Status",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "Crv68RgcZ1H8DlUD",
+          "name": "arbitrage_airtable"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "appybuVA6JzvODuVt",
+          "mode": "list",
+          "cachedResultName": "Arbitrage Bot"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblG0eFbUU08D6DZH",
+          "mode": "list",
+          "cachedResultName": "Gas_Tracker"
+        },
+        "returnAll": false,
+        "limit": 1,
+        "options": {},
+        "sort": {
+          "property": [
+            {
+              "field": "timestamp",
+              "direction": "desc"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        112,
+        240
+      ],
+      "id": "46dab943-6442-4870-b5be-64efe3c9996a",
+      "name": "Get Gas Data",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "Crv68RgcZ1H8DlUD",
+          "name": "arbitrage_airtable"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "numberInputs": 3
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        320,
+        144
+      ],
+      "id": "c87bacb9-366a-48ae-8740-0d5e97b2a2d2",
+      "name": "Merge Data"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract and process data from merged inputs\nconst allInputs = $input.all();\nlet opportunities = [];\nlet riskStatus = null;\nlet gasData = null;\n\n// Process each input to categorize the data\nallInputs.forEach((item) => {\n  if (item.json) {\n    if (item.json.execution_status !== undefined || item.json.profit_potential !== undefined) {\n      opportunities.push(item);\n    }\n    else if (item.json.risk_status !== undefined || item.json.halt_trading !== undefined) {\n      riskStatus = item.json;\n    }\n    else if (item.json.gas_price_gwei !== undefined || item.json.network_status !== undefined) {\n      gasData = item.json;\n    }\n  }\n});\n\n// Calculate stats\nconst executedCount = opportunities.filter(item => item.json.execution_status === 'Executed').length;\nconst executionRate = opportunities.length > 0 ? Math.round((executedCount / opportunities.length) * 100) : 0;\nconst avgProfit = opportunities.length > 0 \n  ? (opportunities.reduce((sum, item) => sum + parseFloat(item.json.net_profit_estimate || 0), 0) / opportunities.length).toFixed(2)\n  : '0.00';\n\n// Calculate total profit from executed trades\nconst totalProfit = opportunities\n  .filter(item => item.json.execution_status === 'Executed')\n  .reduce((sum, item) => sum + parseFloat(item.json.net_profit_estimate || 0), 0);\n\n// Calculate today's metrics\nconst today = new Date();\nconst todayTrades = opportunities.filter(item => {\n  const tradeDate = new Date(item.json.timestamp);\n  return tradeDate.toDateString() === today.toDateString();\n});\n\nconst todayProfit = todayTrades\n  .filter(item => item.json.execution_status === 'Executed')\n  .reduce((sum, item) => sum + parseFloat(item.json.net_profit_estimate || 0), 0);\n\n// Calculate gas efficiency\nconst goodGasTrades = opportunities.filter(item => \n  item.json.execution_status === 'Executed' && \n  ['Good', 'Optimal'].includes(item.json.execution_window)\n);\nconst gasEfficiency = executedCount > 0 ? \n  Math.round((goodGasTrades.length / executedCount) * 100) : 0;\n\n// Calculate profitable trades count\nconst profitableTrades = opportunities.filter(item => \n  item.json.execution_status === 'Executed' && \n  parseFloat(item.json.net_profit_estimate || 0) > 0\n);\n\n// Calculate average ROI\nconst avgROI = profitableTrades.length > 0 ? \n  profitableTrades.reduce((sum, item) => {\n    const profit = parseFloat(item.json.net_profit_estimate || 0);\n    const tradeSize = parseFloat(item.json.risk_adjusted_trade_size || 1000);\n    return sum + (profit / tradeSize) * 100;\n  }, 0) / profitableTrades.length : 0;\n\n// Return processed data for the HTML template\nreturn [{\n  json: {\n    // Processed statistics\n    stats: {\n      totalOpportunities: opportunities.length,\n      executedCount: executedCount,\n      executionRate: executionRate,\n      avgProfit: avgProfit,\n      totalProfit: totalProfit.toFixed(2),\n      todayTrades: todayTrades.length,\n      todayProfit: todayProfit.toFixed(2),\n      gasEfficiency: gasEfficiency,\n      profitableTrades: profitableTrades.length,\n      avgROI: avgROI.toFixed(2),\n      lastUpdated: new Date().toLocaleTimeString()\n    },\n    \n    // Raw data for template\n    opportunities: opportunities.slice(0, 10).map(item => item.json),\n    riskStatus: riskStatus,\n    gasData: gasData\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        512,
+        144
+      ],
+      "id": "9005a346-7eb7-463e-ad5b-0453b1be68b6",
+      "name": "Generate Dashboard"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        928,
+        144
+      ],
+      "id": "e46d9c18-6077-4b30-9c07-9487a9b1b154",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "html": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Arbitrage Bot Dashboard</title>\n    <style>\n        * {\n            margin: 0;\n            padding: 0;\n            box-sizing: border-box;\n        }\n\n        body {\n            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;\n            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);\n            min-height: 100vh;\n            color: #333;\n        }\n\n        .dashboard {\n            max-width: 1400px;\n            margin: 0 auto;\n            padding: 20px;\n        }\n\n        .header {\n            background: rgba(255, 255, 255, 0.95);\n            backdrop-filter: blur(10px);\n            border-radius: 20px;\n            padding: 30px;\n            margin-bottom: 30px;\n            box-shadow: 0 8px 32px rgba(31, 38, 135, 0.37);\n            border: 1px solid rgba(255, 255, 255, 0.18);\n            display: flex;\n            justify-content: space-between;\n            align-items: center;\n            flex-wrap: wrap;\n            gap: 20px;\n        }\n\n        .header h1 {\n            font-size: 2.5rem;\n            font-weight: 700;\n            background: linear-gradient(135deg, #667eea, #764ba2);\n            -webkit-background-clip: text;\n            -webkit-text-fill-color: transparent;\n        }\n\n        .status-indicator {\n            display: inline-flex;\n            align-items: center;\n            gap: 8px;\n            padding: 8px 16px;\n            background: #10b981;\n            color: white;\n            border-radius: 25px;\n            font-size: 0.9rem;\n            font-weight: 600;\n        }\n\n        .status-dot {\n            width: 8px;\n            height: 8px;\n            background: #ffffff;\n            border-radius: 50%;\n            animation: pulse 2s infinite;\n        }\n\n        @keyframes pulse {\n            0%, 100% { opacity: 1; }\n            50% { opacity: 0.5; }\n        }\n\n        .connection-status {\n            padding: 8px 16px;\n            border-radius: 20px;\n            font-size: 0.8rem;\n            font-weight: 600;\n            text-transform: uppercase;\n        }\n\n        .connected { background: #dcfce7; color: #166534; }\n        .disconnected { background: #fecaca; color: #991b1b; }\n        .connecting { background: #fef3c7; color: #92400e; }\n\n        .metrics-grid {\n            display: grid;\n            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));\n            gap: 20px;\n            margin-bottom: 30px;\n        }\n\n        .metric-card {\n            background: rgba(255, 255, 255, 0.95);\n            backdrop-filter: blur(10px);\n            border-radius: 20px;\n            padding: 25px;\n            box-shadow: 0 8px 32px rgba(31, 38, 135, 0.37);\n            border: 1px solid rgba(255, 255, 255, 0.18);\n            transition: transform 0.3s ease;\n        }\n\n        .metric-card:hover {\n            transform: translateY(-5px);\n        }\n\n        .metric-label {\n            font-size: 0.9rem;\n            color: #64748b;\n            margin-bottom: 8px;\n            font-weight: 500;\n        }\n\n        .metric-value {\n            font-size: 2.2rem;\n            font-weight: 700;\n            margin-bottom: 5px;\n        }\n\n        .metric-change {\n            font-size: 0.85rem;\n            font-weight: 600;\n        }\n\n        .positive { color: #10b981; }\n        .negative { color: #ef4444; }\n        .neutral { color: #6b7280; }\n\n        .chart-container {\n            background: rgba(255, 255, 255, 0.95);\n            backdrop-filter: blur(10px);\n            border-radius: 20px;\n            padding: 30px;\n            margin-bottom: 30px;\n            box-shadow: 0 8px 32px rgba(31, 38, 135, 0.37);\n            border: 1px solid rgba(255, 255, 255, 0.18);\n        }\n\n        .chart-title {\n            font-size: 1.3rem;\n            font-weight: 600;\n            margin-bottom: 20px;\n            color: #1f2937;\n        }\n\n        .portfolio-grid {\n            display: grid;\n            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));\n            gap: 20px;\n            margin-bottom: 25px;\n        }\n\n        .holding-card {\n            background: linear-gradient(135deg, rgba(99, 102, 241, 0.1), rgba(168, 85, 247, 0.1));\n            border: 1px solid rgba(99, 102, 241, 0.2);\n            border-radius: 16px;\n            padding: 20px;\n            text-align: center;\n            transition: all 0.3s ease;\n        }\n\n        .holding-card:hover {\n            transform: translateY(-2px);\n            box-shadow: 0 8px 25px rgba(99, 102, 241, 0.15);\n        }\n\n        .holding-symbol {\n            font-size: 1.1rem;\n            font-weight: 700;\n            color: #6366f1;\n            margin-bottom: 8px;\n        }\n\n        .holding-amount {\n            font-size: 1.5rem;\n            font-weight: 600;\n            color: #1f2937;\n            margin-bottom: 5px;\n        }\n\n        .holding-label {\n            font-size: 0.8rem;\n            color: #6b7280;\n            font-weight: 500;\n        }\n\n        .portfolio-summary {\n            grid-column: 1 / -1;\n            background: linear-gradient(135deg, rgba(16, 185, 129, 0.1), rgba(5, 150, 105, 0.1));\n            border: 1px solid rgba(16, 185, 129, 0.2);\n            border-radius: 16px;\n            padding: 20px;\n            display: grid;\n            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));\n            gap: 20px;\n        }\n\n        .summary-item {\n            display: flex;\n            flex-direction: column;\n            align-items: center;\n            text-align: center;\n        }\n\n        .summary-label {\n            font-size: 0.8rem;\n            color: #6b7280;\n            margin-bottom: 5px;\n            font-weight: 500;\n        }\n\n        .summary-value {\n            font-size: 1.3rem;\n            font-weight: 700;\n        }\n\n        .performance-bars {\n            display: grid;\n            gap: 15px;\n        }\n\n        .performance-item {\n            display: flex;\n            align-items: center;\n            gap: 15px;\n        }\n\n        .performance-label {\n            min-width: 120px;\n            font-weight: 500;\n            color: #374151;\n        }\n\n        .performance-bar {\n            flex: 1;\n            height: 12px;\n            background: #e5e7eb;\n            border-radius: 6px;\n            overflow: hidden;\n            position: relative;\n        }\n\n        .performance-fill {\n            height: 100%;\n            border-radius: 6px;\n            transition: width 1s ease-out;\n        }\n\n        .performance-value {\n            min-width: 80px;\n            text-align: right;\n            font-weight: 600;\n            font-size: 0.9rem;\n        }\n\n        .recent-trades {\n            background: rgba(255, 255, 255, 0.95);\n            backdrop-filter: blur(10px);\n            border-radius: 20px;\n            padding: 30px;\n            box-shadow: 0 8px 32px rgba(31, 38, 135, 0.37);\n            border: 1px solid rgba(255, 255, 255, 0.18);\n        }\n\n        .trade-item {\n            display: grid;\n            grid-template-columns: auto 1fr auto auto;\n            gap: 15px;\n            padding: 15px;\n            border-radius: 12px;\n            margin-bottom: 10px;\n            background: rgba(248, 250, 252, 0.8);\n            align-items: center;\n        }\n\n        .trade-status {\n            width: 12px;\n            height: 12px;\n            border-radius: 50%;\n            flex-shrink: 0;\n        }\n\n        .executed { background: #10b981; }\n        .skipped { background: #f59e0b; }\n\n        .trade-details {\n            display: flex;\n            flex-direction: column;\n            gap: 4px;\n        }\n\n        .trade-pair {\n            font-weight: 600;\n            color: #1f2937;\n        }\n\n        .trade-reason {\n            font-size: 0.8rem;\n            color: #6b7280;\n        }\n\n        .trade-profit {\n            font-weight: 700;\n            font-size: 1.1rem;\n        }\n\n        .trade-time {\n            font-size: 0.8rem;\n            color: #9ca3af;\n        }\n\n        .risk-indicator {\n            display: inline-block;\n            padding: 4px 8px;\n            border-radius: 12px;\n            font-size: 0.7rem;\n            font-weight: 600;\n            text-transform: uppercase;\n        }\n\n        .risk-safe { background: #dcfce7; color: #166534; }\n        .risk-warning { background: #fef3c7; color: #92400e; }\n        .risk-critical { background: #fecaca; color: #991b1b; }\n\n        .loading {\n            text-align: center;\n            padding: 20px;\n            color: #6b7280;\n        }\n\n        @media (max-width: 768px) {\n            .metrics-grid {\n                grid-template-columns: 1fr;\n            }\n            \n            .trade-item {\n                grid-template-columns: auto 1fr;\n                gap: 10px;\n            }\n            \n            .trade-profit, .trade-time {\n                grid-column: 1 / -1;\n                justify-self: start;\n            }\n\n            .header {\n                flex-direction: column;\n                text-align: center;\n            }\n        }\n    </style>\n</head>\n<body>\n    <div class=\"dashboard\">\n        <div class=\"header\">\n            <div>\n                <h1>Arbitrage Bot Dashboard</h1>\n                <div class=\"status-indicator\">\n                    <div class=\"status-dot\"></div>\n                    Paper Trading Active\n                </div>\n            </div>\n            <div class=\"connection-status connected\" id=\"connectionStatus\">\n                Connected\n            </div>\n        </div>\n\n        <div class=\"metrics-grid\">\n            <div class=\"metric-card\">\n                <div class=\"metric-label\">Total Paper Trades</div>\n                <div class=\"metric-value\" id=\"totalTrades\">{{ $json.stats.totalOpportunities || '--' }}</div>\n                <div class=\"metric-change positive\" id=\"tradesChange\">+{{ $json.stats.todayTrades || 0 }} today</div>\n            </div>\n            \n            <div class=\"metric-card\">\n                <div class=\"metric-label\">Success Rate</div>\n                <div class=\"metric-value\" id=\"successRate\">{{ $json.stats.executionRate || 0 }}%</div>\n                <div class=\"metric-change neutral\">{{ $json.stats.executedCount || 0 }} executed</div>\n            </div>\n            \n            <div class=\"metric-card\">\n                <div class=\"metric-label\">Total Profit (Paper)</div>\n                <div class=\"metric-value\" id=\"totalProfit\">${{ $json.stats.totalProfit || '0.00' }}</div>\n                <div class=\"metric-change {{ parseFloat($json.stats.todayProfit) >= 0 ? 'positive' : 'negative' }}\">\n                    {{ parseFloat($json.stats.todayProfit) >= 0 ? '+' : '' }}${{ $json.stats.todayProfit || '0.00' }} today\n                </div>\n            </div>\n            \n            <div class=\"metric-card\">\n                <div class=\"metric-label\">Average ROI</div>\n                <div class=\"metric-value\" id=\"avgROI\">{{ $json.stats.avgROI || 0 }}%</div>\n                <div class=\"metric-change neutral\">Per executed trade</div>\n            </div>\n            \n            <div class=\"metric-card\">\n                <div class=\"metric-label\">Risk Status</div>\n                <div class=\"metric-value risk-{{ ($json.riskStatus?.risk_status || 'safe').toLowerCase() }}\" id=\"riskStatus\">\n                    {{ $json.riskStatus?.risk_status || 'Safe' }}\n                </div>\n                <div class=\"metric-change neutral\">Portfolio: $50,000</div>\n            </div>\n            \n            <div class=\"metric-card\">\n                <div class=\"metric-label\">Gas Efficiency</div>\n                <div class=\"metric-value\" id=\"gasEfficiency\">{{ $json.stats.gasEfficiency || 0 }}%</div>\n                <div class=\"metric-change neutral\">{{ $json.gasData?.network_status || 'Unknown' }} conditions</div>\n            </div>\n        </div>\n\n        <div class=\"chart-container\">\n            <div class=\"chart-title\">Portfolio Holdings</div>\n            <div class=\"portfolio-grid\">\n                <div class=\"holding-card\">\n                    <div class=\"holding-symbol\">USDC</div>\n                    <div class=\"holding-amount\">$47,284</div>\n                    <div class=\"holding-label\">Available Capital</div>\n                </div>\n                \n                <div class=\"holding-card\">\n                    <div class=\"holding-symbol\">WETH</div>\n                    <div class=\"holding-amount\">0.6183</div>\n                    <div class=\"holding-label\">$2,715 USD</div>\n                </div>\n                \n                <div class=\"holding-card\">\n                    <div class=\"holding-symbol\">WBTC</div>\n                    <div class=\"holding-amount\">0.0000</div>\n                    <div class=\"holding-label\">$0 USD</div>\n                </div>\n                \n                <div class=\"portfolio-summary\">\n                    <div class=\"summary-item\">\n                        <span class=\"summary-label\">Total Portfolio</span>\n                        <span class=\"summary-value\">$50,000</span>\n                    </div>\n                    <div class=\"summary-item\">\n                        <span class=\"summary-label\">P&L Today</span>\n                        <span class=\"summary-value {{ parseFloat($json.stats.todayProfit) >= 0 ? 'positive' : 'negative' }}\">\n                            {{ parseFloat($json.stats.todayProfit) >= 0 ? '+' : '' }}${{ $json.stats.todayProfit || '0.00' }}\n                        </span>\n                    </div>\n                    <div class=\"summary-item\">\n                        <span class=\"summary-label\">All-Time P&L</span>\n                        <span class=\"summary-value {{ parseFloat($json.stats.totalProfit) >= 0 ? 'positive' : 'negative' }}\">\n                            {{ parseFloat($json.stats.totalProfit) >= 0 ? '+' : '' }}${{ $json.stats.totalProfit || '0.00' }}\n                        </span>\n                    </div>\n                </div>\n            </div>\n        </div>\n\n        <div class=\"chart-container\">\n            <div class=\"chart-title\">Performance Metrics</div>\n            <div class=\"performance-bars\">\n                <div class=\"performance-item\">\n                    <div class=\"performance-label\">Executed Trades</div>\n                    <div class=\"performance-bar\">\n                        <div class=\"performance-fill positive\" style=\"width: {{ ($json.stats.totalOpportunities > 0 ? ($json.stats.executedCount / $json.stats.totalOpportunities) * 100 : 0) }}%; background: linear-gradient(90deg, #10b981, #059669);\"></div>\n                    </div>\n                    <div class=\"performance-value positive\">{{ $json.stats.executedCount }}/{{ $json.stats.totalOpportunities }}</div>\n                </div>\n                \n                <div class=\"performance-item\">\n                    <div class=\"performance-label\">Profitable Trades</div>\n                    <div class=\"performance-bar\">\n                        <div class=\"performance-fill positive\" style=\"width: {{ ($json.stats.executedCount > 0 ? ($json.stats.profitableTrades / $json.stats.executedCount) * 100 : 0) }}%; background: linear-gradient(90deg, #3b82f6, #2563eb);\"></div>\n                    </div>\n                    <div class=\"performance-value positive\">{{ $json.stats.profitableTrades }}/{{ $json.stats.executedCount }}</div>\n                </div>\n                \n                <div class=\"performance-item\">\n                    <div class=\"performance-label\">Gas Optimization</div>\n                    <div class=\"performance-bar\">\n                        <div class=\"performance-fill positive\" style=\"width: {{ $json.stats.gasEfficiency }}%; background: linear-gradient(90deg, #8b5cf6, #7c3aed);\"></div>\n                    </div>\n                    <div class=\"performance-value positive\">{{ $json.stats.gasEfficiency }}%</div>\n                </div>\n                \n                <div class=\"performance-item\">\n                    <div class=\"performance-label\">Risk Management</div>\n                    <div class=\"performance-bar\">\n                        <div class=\"performance-fill positive\" style=\"width: 95%; background: linear-gradient(90deg, #06b6d4, #0891b2);\"></div>\n                    </div>\n                    <div class=\"performance-value positive\">95.0%</div>\n                </div>\n            </div>\n        </div>\n\n        <div class=\"recent-trades\">\n            <div class=\"chart-title\">Recent Paper Trades</div>\n            <div id=\"tradesContainer\">\n                {{ $json.opportunities && $json.opportunities.length > 0 ? $json.opportunities.slice(0, 8).map(opp => `\n                    <div class=\"trade-item\">\n                        <div class=\"trade-status ${opp.execution_status === 'Executed' ? 'executed' : 'skipped'}\"></div>\n                        <div class=\"trade-details\">\n                            <div class=\"trade-pair\">${opp.pair || 'Unknown'}</div>\n                            <div class=\"trade-reason\">${opp.skip_reason || 'Trade executed successfully'}</div>\n                            <div class=\"risk-indicator risk-${(opp.risk_status || 'safe').toLowerCase()}\">${opp.risk_status || 'Safe'}</div>\n                        </div>\n                        <div class=\"trade-profit ${parseFloat(opp.net_profit_estimate || 0) >= 0 ? 'positive' : 'negative'}\">\n                            ${parseFloat(opp.net_profit_estimate || 0) >= 0 ? '+' : ''}$${parseFloat(opp.net_profit_estimate || 0).toFixed(2)}\n                        </div>\n                        <div class=\"trade-time\">${opp.timestamp ? new Date(opp.timestamp).toLocaleTimeString() : 'Unknown'}</div>\n                    </div>\n                `).join('') : '<div class=\"loading\">No recent trades found</div>' }}\n            </div>\n        </div>\n    </div>\n\n    <script>\n        // Simple refresh function - reload page every 30 seconds\n        setTimeout(() => {\n            location.reload();\n        }, 30000);\n        \n        console.log('Dashboard loaded at:', new Date().toLocaleTimeString());\n        console.log('Auto-refresh enabled: Every 30 seconds');\n    </script>\n</body>\n</html>"
+      },
+      "type": "n8n-nodes-base.html",
+      "typeVersion": 1.2,
+      "position": [
+        720,
+        144
+      ],
+      "id": "51794656-8c7c-462e-9a28-f15f5e7a9964",
+      "name": "HTML"
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Get Recent Opportunities",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Current Risk Status",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Gas Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Recent Opportunities": {
+      "main": [
+        [
+          {
+            "node": "Merge Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Current Risk Status": {
+      "main": [
+        [
+          {
+            "node": "Merge Data",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Get Gas Data": {
+      "main": [
+        [
+          {
+            "node": "Merge Data",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Merge Data": {
+      "main": [
+        [
+          {
+            "node": "Generate Dashboard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Dashboard": {
+      "main": [
+        [
+          {
+            "node": "HTML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTML": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "staticData": null,
+  "tags": []
+}
