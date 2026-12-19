@@ -1,0 +1,2683 @@
+{
+  "id": "F6oCcWz2fZcQbJ2y",
+  "name": "[Arbitrage] Cross-DEX Monitor Main",
+  "nodes": [
+    {
+      "parameters": {
+        "url": "=https://api.dexscreener.com/token-pairs/v1/ethereum/{{ $json.address }}\n",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -208,
+        1376
+      ],
+      "id": "10aea7c0-d094-4e43-8ab6-fa6ca356fddb",
+      "name": "Get SushiSwap Price"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/5 * * * *"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1104,
+        1520
+      ],
+      "id": "729c13cc-d86f-4d5c-941f-9fd2224ae1ea",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "jsCode": "return [\n  {\n    json: {\n      symbol: \"WETH\",\n      address: \"0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2\",\n      pair: \"ETH/USDC\",\n      usdcAddress: \"0xA0b86991c6218B36c1d19D4a2e9Eb0cE3606eB48\"\n    }\n  },\n  {\n    json: {\n      symbol: \"WBTC\",\n      address: \"0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599\",\n      pair: \"WBTC/USDC\",\n      usdcAddress: \"0xA0b86991c6218B36c1d19D4a2e9Eb0cE3606eB48\"\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -880,
+        1520
+      ],
+      "id": "67afe10d-6ae2-45bd-8a6d-b576ddf4d163",
+      "name": "Parse Pairs"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Multi-token arbitrage calculator with full diagnostics\nconst allData = $input.all();\n\nconsole.log(`\\n🔍 === ARBITRAGE CALCULATION START ===`);\nconsole.log(`Total input items: ${allData.length}`);\n\n// Extract only the price quote items\nconst priceQuotes = allData.filter(item => {\n  const j = item.json || {};\n  return j.exchange && j.price && j.symbol;\n});\n\nconsole.log(`Found ${priceQuotes.length} valid price quotes`);\n\n// Group quotes by symbol\nconst quotesBySymbol = {\n  WETH: [],\n  WBTC: []\n};\n\npriceQuotes.forEach(item => {\n  const quote = item.json;\n  if (quote.symbol === 'WETH') {\n    quotesBySymbol.WETH.push(quote);\n  } else if (quote.symbol === 'WBTC') {\n    quotesBySymbol.WBTC.push(quote);\n  }\n});\n\nconsole.log(`WETH quotes: ${quotesBySymbol.WETH.length}`);\nconsole.log(`WBTC quotes: ${quotesBySymbol.WBTC.length}`);\n\n// Extract other necessary data\nconst gasData = allData.find(item => item.json?.has_trend_data);\nconst gasOptimization = allData.find(item => \n  item.json?.recommended_threshold !== undefined\n);\nconst riskData = allData.find(item => \n  item.json?.risk_status !== undefined && item.json?.total_portfolio_value\n);\nconst mlThreshold = allData.find(item => \n  item.json?.optimal_threshold !== undefined && item.json?.method\n);\n\n// Process each token\nfunction processToken(symbol, quotes) {\n  console.log(`\\n=== Processing ${symbol} ===`);\n  console.log(`${quotes.length} quotes available`);\n  \n  if (quotes.length < 2) {\n    console.log(`Insufficient quotes for arbitrage`);\n    return null;\n  }\n  \n  // Show ALL possible spreads for diagnosis\n  console.log('\\n📊 All Cross-Exchange Spreads:');\n  let bestOpportunity = null;\n  let bestSpread = -Infinity;\n  \n  for (const buyQuote of quotes) {\n    for (const sellQuote of quotes) {\n      // Skip if same exchange\n      if (buyQuote.exchange === sellQuote.exchange) continue;\n      \n      // Calculate spread for this pair\n      const spread = ((sellQuote.effectiveSell - buyQuote.effectiveBuy) / buyQuote.effectiveBuy) * 100;\n      \n      // Only show top opportunities to avoid clutter\n      if (spread > -0.5) { // Show spreads better than -0.5%\n        console.log(`  Buy ${buyQuote.exchange} @ $${buyQuote.effectiveBuy.toFixed(2)}, Sell ${sellQuote.exchange} @ $${sellQuote.effectiveSell.toFixed(2)} = ${spread.toFixed(4)}%`);\n      }\n      \n      // Track the best opportunity\n      if (spread > bestSpread) {\n        bestSpread = spread;\n        bestOpportunity = {\n          buyQuote,\n          sellQuote,\n          spreadPercent: spread\n        };\n      }\n    }\n  }\n  \n  console.log(`\\nBest spread found: ${bestSpread.toFixed(4)}%`);\n  \n  if (!bestOpportunity || bestSpread <= 0) {\n    console.log(`❌ No positive cross-exchange arbitrage found`);\n    return null;\n  }\n  \n  const { buyQuote, sellQuote, spreadPercent } = bestOpportunity;\n  \n  console.log(`✅ Found arbitrage opportunity:`);\n  console.log(`  Buy: ${buyQuote.exchange} @ $${buyQuote.effectiveBuy.toFixed(2)}`);\n  console.log(`  Sell: ${sellQuote.exchange} @ $${sellQuote.effectiveSell.toFixed(2)}`);\n  console.log(`  Spread: ${spreadPercent.toFixed(4)}%`);\n  \n  // Calculate costs and profits\n  const tradeSize = riskData?.json?.max_position_size || 1000;\n  const currentGasGwei = gasData?.json?.current_gas_gwei || 35;\n  const gasLimit = 200000;\n  const ethPriceUsd = 4000;\n  const gasCostEth = (currentGasGwei * gasLimit) / 1e9;\n  const gasCostUsd = gasCostEth * ethPriceUsd;\n  \n  const grossProfit = (spreadPercent / 100) * tradeSize;\n  const netProfit = grossProfit - gasCostUsd;\n  \n  console.log(`  Trade size: $${tradeSize}`);\n  console.log(`  Gross profit: $${grossProfit.toFixed(2)}`);\n  console.log(`  Gas cost: $${gasCostUsd.toFixed(2)}`);\n  console.log(`  Net profit: $${netProfit.toFixed(2)}`);\n  \n  // Get dynamic threshold\n  let dynamicThreshold = 0.5;\n  if (mlThreshold?.json?.optimal_threshold) {\n    dynamicThreshold = mlThreshold.json.optimal_threshold;\n  } else if (gasOptimization?.json?.recommended_threshold) {\n    dynamicThreshold = gasOptimization.json.recommended_threshold;\n  }\n  \n  // Tiered execution logic\n  let shouldExecute = false;\n  let executionReason = '';\n  \n  if (spreadPercent >= 2.0) {\n    shouldExecute = true;\n    executionReason = `High spread opportunity (${spreadPercent.toFixed(3)}%)`;\n  } else if (spreadPercent >= 0.5 && netProfit > 20) {\n    shouldExecute = true;\n    executionReason = `Moderate spread with good profit ($${netProfit.toFixed(2)})`;\n  } else if (spreadPercent >= 0.15 && netProfit > 10 && gasData?.json?.historical_trading_window === 'Good') {\n    shouldExecute = true;\n    executionReason = `Small spread in optimal gas window`;\n  } else if (spreadPercent >= 0.1 && netProfit > 5 && currentGasGwei <= 5) {\n    shouldExecute = true;\n    executionReason = `Low gas opportunity (${currentGasGwei} gwei)`;\n  } else if (spreadPercent >= 0.01 && netProfit > 1) {\n    shouldExecute = true;\n    executionReason = `Micro arbitrage opportunity`;\n  } else {\n    shouldExecute = false;\n    if (netProfit <= 0) {\n      executionReason = `Unprofitable after gas ($${netProfit.toFixed(2)})`;\n    } else {\n      executionReason = `Spread too low (${spreadPercent.toFixed(4)}%)`;\n    }\n  }\n  \n  const txHash = shouldExecute \n    ? `0x${Math.random().toString(16).slice(2).padStart(60, '0')}`\n    : null;\n  \n  return {\n    pair: `${symbol}/USD`,\n    symbol,\n    buyExchange: buyQuote.exchange,\n    sellExchange: sellQuote.exchange,\n    buyPrice: buyQuote.price,\n    sellPrice: sellQuote.price,\n    buyPriceEff: buyQuote.effectiveBuy,\n    sellPriceEff: sellQuote.effectiveSell,\n    profitPercent: Number(spreadPercent.toFixed(4)),\n    gasPrice: currentGasGwei,\n    gasLimit,\n    gasCostUsd: Number(gasCostUsd.toFixed(2)),\n    grossProfit: Number(grossProfit.toFixed(2)),\n    netProfit: Number(netProfit.toFixed(2)),\n    isProfitable: netProfit > 0,\n    success: shouldExecute,\n    executedAt: new Date().toISOString(),\n    dynamicThreshold,\n    executionReason,\n    tradeAmount: tradeSize,\n    txHash,\n    gasWindow: gasData?.json?.historical_trading_window || 'Unknown',\n    riskStatus: riskData?.json?.risk_status || 'Unknown'\n  };\n}\n\n// Process both tokens\nconst results = [];\n\nif (quotesBySymbol.WETH.length >= 2) {\n  const wethResult = processToken('WETH', quotesBySymbol.WETH);\n  if (wethResult) results.push({ json: wethResult });\n}\n\nif (quotesBySymbol.WBTC.length >= 2) {\n  const wbtcResult = processToken('WBTC', quotesBySymbol.WBTC);\n  if (wbtcResult) results.push({ json: wbtcResult });\n}\n\nconsole.log(`\\n✅ Returning ${results.length} arbitrage opportunities`);\n\n// Show summary of market conditions\nif (results.length === 0) {\n  console.log('\\n📊 Market Summary:');\n  console.log('  No profitable arbitrage opportunities detected');\n  console.log('  This is normal - arbitrage windows are typically brief');\n  console.log('  Continue monitoring for opportunities...');\n}\n\nreturn results.length > 0 ? results : [{\n  json: {\n    error: 'No valid arbitrage opportunities found',\n    reason: 'Market prices are currently too efficient - no positive spreads detected',\n    marketCondition: 'efficient',\n    suggestion: 'Continue monitoring - opportunities typically appear during high volatility or network congestion',\n    executedAt: new Date().toISOString()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2464,
+        1184
+      ],
+      "id": "96997d93-b50f-4725-9771-ac43bc4bba6b",
+      "name": "Calculate Arbitrage"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        688,
+        1088
+      ],
+      "id": "aabd2245-d144-4a7f-986d-d2e090bfb3af",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "appybuVA6JzvODuVt",
+          "mode": "list",
+          "cachedResultName": "Arbitrage Bot",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblc31suoY5ijmSNE",
+          "mode": "list",
+          "cachedResultName": "Executed_Trades",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt/tblc31suoY5ijmSNE"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "pair": "={{ $json.pair }}",
+            "profit_amount": "={{ $json.netProfit }}",
+            "gas_used": "={{ $json.gasLimit || 150000 }}",
+            "tx_hash": "={{ $json.txHash }}",
+            "status": "={{ $json.success ? 'completed' : 'failed' }}",
+            "executed_at": "={{ $json.executedAt }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "pair",
+              "displayName": "pair",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "profit_amount",
+              "displayName": "profit_amount",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "gas_used",
+              "displayName": "gas_used",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "tx_hash",
+              "displayName": "tx_hash",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "completed",
+                  "value": "completed"
+                },
+                {
+                  "name": "failed",
+                  "value": "failed"
+                },
+                {
+                  "name": "pending",
+                  "value": "pending"
+                },
+                {
+                  "name": "status",
+                  "value": "status"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "executed_at",
+              "displayName": "executed_at",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        3136,
+        992
+      ],
+      "id": "188f6d0a-481c-4975-89c7-61e6c25a2d13",
+      "name": "Store Trade in Airtable",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "Crv68RgcZ1H8DlUD",
+          "name": "arbitrage_airtable"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "appybuVA6JzvODuVt",
+          "mode": "list",
+          "cachedResultName": "Arbitrage Bot",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblTi1hnwjHoJIEG9",
+          "mode": "list",
+          "cachedResultName": "Real_Time_Monitor",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt/tblTi1hnwjHoJIEG9"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "timestamp": "={{ $json.executedAt }}",
+            "pair": "={{ $json.pair }}",
+            "opportunity_type": "={{ $json.netProfit > 50 ? 'High Profit' : $json.netProfit > 10 ? 'Medium Profit' : $json.netProfit > 0 ? 'Low Profit' : 'Gas Too High' }}",
+            "profit_potential": "={{ $json.profitPercent }}",
+            "buy_exchange": "={{ $json.buyExchange }}",
+            "sell_exchange": "={{ $json.sellExchange }}",
+            "buy_price": "={{ $json.buyPrice }}",
+            "sell_price": "={{ $json.sellPrice }}",
+            "gas_cost_usd": "={{ $json.gasCostUsd }}",
+            "net_profit_estimate": "={{ $json.netProfit }}",
+            "execution_status": "={{ $json.success ? 'Executed' : 'Skipped' }}",
+            "skip_reason": "={{ $json.executionReason }}",
+            "execution_window": "={{ $json.executionWindow }}",
+            "dynamic_threshold": "={{ $json.dynamicThreshold }}",
+            "optimization_age": "={{ $json.optimizationAge }}",
+            "risk_adjusted_trade_size": "={{ $json.riskAdjustedTradeSize }}",
+            "risk_status": "={{ $json.riskStatus }}",
+            "trading_allowed": "={{ $json.tradingAllowed }}",
+            "trade_amount_usd": "={{ $json.tradeAmount }}",
+            "slippage_cost": "={{ $json.slippageCost }}",
+            "realized_profit": "={{ $json.realizedNetProfit }}",
+            "return_on_investment": "={{ $json.returnOnInvestment }}",
+            "paper_trade_executed": "={{ $json.paperTrade }}",
+            "paper_trade_success": "={{ $json.paperTradeSuccess }}",
+            "is_winning_trade": "={{ $json.isWinningTrade }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "timestamp",
+              "displayName": "timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "pair",
+              "displayName": "pair",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "profit_potential",
+              "displayName": "profit_potential",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "opportunity_type",
+              "displayName": "opportunity_type",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "Optimal",
+                  "value": "Optimal"
+                },
+                {
+                  "name": "Good",
+                  "value": "Good"
+                },
+                {
+                  "name": "Poor",
+                  "value": "Poor"
+                },
+                {
+                  "name": "Avoid",
+                  "value": "Avoid"
+                },
+                {
+                  "name": "High Profit",
+                  "value": "High Profit"
+                },
+                {
+                  "name": "Medium Profit",
+                  "value": "Medium Profit"
+                },
+                {
+                  "name": "Low Profit",
+                  "value": "Low Profit"
+                },
+                {
+                  "name": "Gas Too High",
+                  "value": "Gas Too High"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "buy_exchange",
+              "displayName": "buy_exchange",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "sell_exchange",
+              "displayName": "sell_exchange",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "buy_price",
+              "displayName": "buy_price",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "sell_price",
+              "displayName": "sell_price",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "gas_cost_usd",
+              "displayName": "gas_cost_usd",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "net_profit_estimate",
+              "displayName": "net_profit_estimate",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "execution_status",
+              "displayName": "execution_status",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "Executed",
+                  "value": "Executed"
+                },
+                {
+                  "name": "Skipped",
+                  "value": "Skipped"
+                },
+                {
+                  "name": "Pending",
+                  "value": "Pending"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "skip_reason",
+              "displayName": "skip_reason",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "execution_window",
+              "displayName": "execution_window",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "Optimal",
+                  "value": "Optimal"
+                },
+                {
+                  "name": "Good",
+                  "value": "Good"
+                },
+                {
+                  "name": "Poor",
+                  "value": "Poor"
+                },
+                {
+                  "name": "Avoid",
+                  "value": "Avoid"
+                },
+                {
+                  "name": "Unknown",
+                  "value": "Unknown"
+                },
+                {
+                  "name": " got 0.12%)",
+                  "value": " got 0.12%)"
+                },
+                {
+                  "name": " got 0.19%)",
+                  "value": " got 0.19%)"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "dynamic_threshold",
+              "displayName": "dynamic_threshold",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "optimization_age",
+              "displayName": "optimization_age",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "risk_status",
+              "displayName": "risk_status",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "Safe",
+                  "value": "Safe"
+                },
+                {
+                  "name": "Warning",
+                  "value": "Warning"
+                },
+                {
+                  "name": "Critical",
+                  "value": "Critical"
+                },
+                {
+                  "name": "Halted",
+                  "value": "Halted"
+                },
+                {
+                  "name": "Unknown",
+                  "value": "Unknown"
+                },
+                {
+                  "name": "750",
+                  "value": "750"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "risk_adjusted_trade_size",
+              "displayName": "risk_adjusted_trade_size",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "trading_allowed",
+              "displayName": "trading_allowed",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "paper_trade_executed",
+              "displayName": "paper_trade_executed",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "trade_amount_usd",
+              "displayName": "trade_amount_usd",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "trade_amount_usd copy",
+              "displayName": "trade_amount_usd copy",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "slippage_cost",
+              "displayName": "slippage_cost",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "realized_profit",
+              "displayName": "realized_profit",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "paper_trade_success",
+              "displayName": "paper_trade_success",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "return_on_investment",
+              "displayName": "return_on_investment",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "is_winning_trade",
+              "displayName": "is_winning_trade",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        3136,
+        1184
+      ],
+      "id": "f880a016-f727-4187-9d73-c6c68a3b7d5e",
+      "name": "Store Real-Time Opportunity",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "Crv68RgcZ1H8DlUD",
+          "name": "arbitrage_airtable"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "appybuVA6JzvODuVt",
+          "mode": "list",
+          "cachedResultName": "Arbitrage Bot",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblvJjff6pe5s7zNc",
+          "mode": "list",
+          "cachedResultName": "Gas_Optimization",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt/tblvJjff6pe5s7zNc"
+        },
+        "returnAll": false,
+        "limit": 1,
+        "options": {},
+        "sort": {
+          "property": [
+            {
+              "field": "timestamp",
+              "direction": "desc"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1360,
+        1232
+      ],
+      "id": "a57a8118-e766-4f28-ab81-d399f1e581b1",
+      "name": "Get Current Gas Recommendation",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "Crv68RgcZ1H8DlUD",
+          "name": "arbitrage_airtable"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "numberInputs": 4
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1584,
+        1040
+      ],
+      "id": "cfb2f247-efa7-42a6-bd1f-56a584cc5423",
+      "name": "Merge with Gas Data"
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "appybuVA6JzvODuVt",
+          "mode": "list",
+          "cachedResultName": "Arbitrage Bot",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblG0eFbUU08D6DZH",
+          "mode": "list",
+          "cachedResultName": "Gas_Tracker",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt/tblG0eFbUU08D6DZH"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "timestamp": "={{ $json.timestamp }}",
+            "gas_price_gwei": "={{ $json.gas_price_gwei }}",
+            "eth_price_usd": "={{ $json.eth_price_usd }}",
+            "gas_cost_per_trade": "={{ $json.gas_cost_per_trade }}",
+            "network_status": "={{ $json.network_status }}",
+            "profitable_threshold": "={{ $json.profitable_threshold }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "timestamp",
+              "displayName": "timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "gas_price_gwei",
+              "displayName": "gas_price_gwei",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "eth_price_usd",
+              "displayName": "eth_price_usd",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "gas_cost_per_trade",
+              "displayName": "gas_cost_per_trade",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "network_status",
+              "displayName": "network_status",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "Low",
+                  "value": "Low"
+                },
+                {
+                  "name": "Medium",
+                  "value": "Medium"
+                },
+                {
+                  "name": "High",
+                  "value": "High"
+                },
+                {
+                  "name": "Extreme",
+                  "value": "Extreme"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "profitable_threshold",
+              "displayName": "profitable_threshold",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        688,
+        2048
+      ],
+      "id": "f2a71fd5-c269-4753-842d-4ffad12e2c8d",
+      "name": "Store Gas Price Data",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "Crv68RgcZ1H8DlUD",
+          "name": "arbitrage_airtable"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "appybuVA6JzvODuVt",
+          "mode": "list",
+          "cachedResultName": "Arbitrage Bot",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblQdYab6nnmsBSzv",
+          "mode": "list",
+          "cachedResultName": "Risk_Management",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt/tblQdYab6nnmsBSzv"
+        },
+        "returnAll": false,
+        "limit": 1,
+        "options": {},
+        "sort": {
+          "property": [
+            {
+              "field": "timestamp",
+              "direction": "desc"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1584,
+        1424
+      ],
+      "id": "fab0fd10-f851-458d-97db-2c7d72e93b6c",
+      "name": "Get Current Risk Status",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "Crv68RgcZ1H8DlUD",
+          "name": "arbitrage_airtable"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1808,
+        1184
+      ],
+      "id": "f8f50004-3be7-460e-8a4d-e7f5d35a65bd",
+      "name": "Merge with Risk Data"
+    },
+    {
+      "parameters": {
+        "url": "https://api.coingecko.com/api/v3/simple/price?vs_currencies=usd",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "ids",
+              "value": "ethereum,wrapped-bitcoin"
+            },
+            {
+              "name": "vs_currencies",
+              "value": "usd"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -208,
+        800
+      ],
+      "id": "58eb07ea-435a-45e2-81d3-939d20fd3284",
+      "name": "Get Crypto Prices"
+    },
+    {
+      "parameters": {
+        "url": "https://api.dexscreener.com/latest/dex/pairs/ethereum/0x8ad599c3a0ff1de082011efddc58f1908eb6e6d8",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -208,
+        1856
+      ],
+      "id": "dfb5cd9c-5894-4a5d-8e22-cd39523312fd",
+      "name": "Get Uniswap ETH Price"
+    },
+    {
+      "parameters": {
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_1INCH_API_KEY"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {},
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "src",
+              "value": "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599"
+            },
+            {
+              "name": "dst",
+              "value": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+            },
+            {
+              "name": "amount",
+              "value": "100000000"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "sendQuery": true,
+        "url": "https://api.1inch.dev/swap/v6.0/1/quote"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -208,
+        1184
+      ],
+      "id": "4f917446-e713-426e-ab7e-6180dae49e03",
+      "name": "Get 1inch Quote - WBTC"
+    },
+    {
+      "parameters": {
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_1INCH_API_KEY"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {},
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "src",
+              "value": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"
+            },
+            {
+              "name": "dst",
+              "value": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+            },
+            {
+              "name": "amount",
+              "value": "1000000000000000000"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "sendQuery": true,
+        "url": "https://api.1inch.dev/swap/v6.0/1/quote"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -208,
+        992
+      ],
+      "id": "5a6f3e0f-e752-4af0-9dd9-800c92a485cf",
+      "name": "Get 1inch Quote - WETH"
+    },
+    {
+      "parameters": {
+        "options": {},
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "module",
+              "value": "gastracker"
+            },
+            {
+              "name": "action",
+              "value": "gasoracle"
+            },
+            {
+              "name": "apikey",
+              "value": "YOUR_ETHERSCAN_API_KEY"
+            },
+            {
+              "name": "chainid",
+              "value": "1"
+            }
+          ]
+        },
+        "sendQuery": true,
+        "url": "https://api.etherscan.io/v2/api"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        2000
+      ],
+      "id": "0df54854-5f81-46c5-9e66-7780c5b96a2c",
+      "name": "Get Gas Price"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Paper Trading Execution Engine\nconst arbitrageResult = $json;\n\n// Only proceed if the bot decided to execute\nif (!arbitrageResult.success) {\n  return [{\n    json: {\n      ...arbitrageResult,\n      paperTrade: false,\n      reason: 'Trade not executed by arbitrage logic'\n    }\n  }];\n}\n\n// Simulate trade execution with realistic parameters\nconst tradeAmount = arbitrageResult.riskAdjustedTradeSize || 1000;\nconst buyPrice = arbitrageResult.buyPrice;\nconst sellPrice = arbitrageResult.sellPrice;\nconst gasCost = arbitrageResult.gasCostUsd;\n\n// Calculate token amounts\nconst tokenAmount = tradeAmount / buyPrice;\nconst sellValue = tokenAmount * sellPrice;\nconst netProfit = sellValue - tradeAmount - gasCost;\n\n// Simulate realistic slippage (0.1-0.3% depending on trade size)\nconst slippagePercent = Math.min(0.3, 0.1 + (tradeAmount / 10000) * 0.2);\nconst slippageCost = tradeAmount * (slippagePercent / 100);\nconst realizedNetProfit = netProfit - slippageCost;\n\n// Add execution timestamp and realistic delay\nconst executionDelay = Math.random() * 2000 + 1000; // 1-3 second delay\nconst executedAt = new Date(Date.now() + executionDelay).toISOString();\n\nreturn [{\n  json: {\n    ...arbitrageResult,\n    paperTrade: true,\n    \n    // Execution details\n    tradeAmount: tradeAmount,\n    tokenAmount: parseFloat(tokenAmount.toFixed(8)),\n    slippagePercent: parseFloat(slippagePercent.toFixed(3)),\n    slippageCost: parseFloat(slippageCost.toFixed(2)),\n    realizedNetProfit: parseFloat(realizedNetProfit.toFixed(2)),\n    \n    // Update execution status\n    actualExecutedAt: executedAt,\n    executionStatus: 'completed',\n    paperTradeSuccess: realizedNetProfit > 0\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2688,
+        1088
+      ],
+      "id": "5e33621c-d43a-4b8e-8810-daee849dc4c1",
+      "name": "Trade Execution"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Simple Performance Tracker\nconst tradeResult = $json;\n\n// Only process completed paper trades\nif (!tradeResult.paperTrade || tradeResult.executionStatus !== 'completed') {\n  return [{ json: tradeResult }];\n}\n\nconst today = new Date().toISOString().split('T')[0];\n\nreturn [{\n  json: {\n    ...tradeResult,\n    \n    // Simple performance metadata\n    performanceDate: today,\n    tradeProfit: tradeResult.realizedNetProfit,\n    isWinningTrade: tradeResult.realizedNetProfit > 0,\n    returnOnInvestment: (tradeResult.realizedNetProfit / tradeResult.tradeAmount) * 100,\n    \n    // Timestamp for sorting\n    performanceTimestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2912,
+        1088
+      ],
+      "id": "f0cafd79-e448-48be-a6fd-01841c70e97c",
+      "name": "Daily Performance Calculator"
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "OK-ACCESS-KEY",
+              "value": "={{ $json.headers[\"OK-ACCESS-KEY\"] }}"
+            },
+            {
+              "name": "OK-ACCESS-SIGN",
+              "value": "={{ $json.headers[\"OK-ACCESS-SIGN\"] }}"
+            },
+            {
+              "name": "OK-ACCESS-TIMESTAMP",
+              "value": "={{ $json.headers[\"OK-ACCESS-TIMESTAMP\"] }}"
+            },
+            {
+              "name": "OK-ACCESS-PASSPHRASE",
+              "value": "={{ $json.headers[\"OK-ACCESS-PASSPHRASE\"] }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -432,
+        608
+      ],
+      "id": "52b895e7-a023-40d5-ad3b-562bacca0d13",
+      "name": "Get OKX DEX Quote – WETH"
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $json;\n\n// Handle OKX response structure\nlet data;\nif (response.code === \"0\" && response.data && Array.isArray(response.data)) {\n  data = response.data[0];\n} else {\n  console.error('Invalid OKX response:', JSON.stringify(response, null, 2));\n  throw new Error('Invalid OKX response structure');\n}\n\nconst toAmount = parseFloat(data.toTokenAmount) / 1e6;   // USDC 6 decimals\nconst fromAmount = parseFloat(data.fromTokenAmount) / 1e18;  // WETH 18 decimals\nconst price = toAmount / fromAmount;\n\nconsole.log(`OKX DEX WETH Price: $${price.toFixed(2)}`);\n\nreturn [{\n  json: {\n    pair: 'ETH/USDC',\n    symbol: 'WETH',\n    exchange: 'OKX DEX',\n    toTokenAmount: data.toTokenAmount,\n    fromTokenAmount: data.fromTokenAmount,\n    price: price.toString(),\n    source: 'okx_dex'\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -208,
+        608
+      ],
+      "id": "6dd9bdbb-cd37-41b3-a4a0-551c41d88b56",
+      "name": "WETH→USDC"
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $json;\n\n// Handle OKX response structure\nlet data;\nif (response.code === \"0\" && response.data && Array.isArray(response.data)) {\n  data = response.data[0];\n} else {\n  throw new Error('Invalid OKX response structure');\n}\n\nconst toAmount = parseFloat(data.toTokenAmount) / 1e6;  // USDC 6 decimals\nconst fromAmount = parseFloat(data.fromTokenAmount) / 1e8;  // WBTC 8 decimals\nconst price = toAmount / fromAmount;\n\nconsole.log(`OKX DEX WBTC Price: $${price.toFixed(2)}`);\n\nreturn [{\n  json: {\n    pair: 'WBTC/USDC',\n    symbol: 'WBTC',\n    exchange: 'OKX DEX',\n    toTokenAmount: data.toTokenAmount,\n    fromTokenAmount: data.fromTokenAmount,\n    price: price.toString(),\n    source: 'okx_dex'\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        16,
+        416
+      ],
+      "id": "26c9d55b-f236-4ae1-aa7c-1c88f73ec4ec",
+      "name": "WBTC→USDC"
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\n\n// YOUR CREDENTIALS (No Project ID needed!)\nconst API_KEY = 'YOUR_OKX_API_KEY';\nconst SECRET_KEY = 'YOUR_OKX_SECRET_KEY';\nconst PASSPHRASE = 'YOUR_OKX_PASSPHRASE';\n\n// Build request details\nconst timestamp = new Date().toISOString();\nconst method = 'GET';\nconst requestPath = '/api/v5/dex/aggregator/quote';\n\n// WETH\nconst queryString =\n  '?chainId=1'\n  + '&fromTokenAddress=0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2'\n  + '&toTokenAddress=0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'\n  + '&amount=1000000000000000000';\n\n// Generate signature: timestamp + method + requestPath + queryString\nconst signString = timestamp + method + requestPath + queryString;\nconst signature = crypto\n  .createHmac('sha256', SECRET_KEY)\n  .update(signString)\n  .digest('base64');\n\nconsole.log('=== OKX WETH Authentication ===');\nconsole.log('Timestamp:', timestamp);\nconsole.log('Sign String:', signString);\nconsole.log('Signature:', signature);\n\nreturn [{\n  json: {\n    url: 'https://web3.okx.com' + requestPath + queryString,\n    headers: {\n      'OK-ACCESS-KEY': API_KEY,\n      'OK-ACCESS-SIGN': signature,\n      'OK-ACCESS-TIMESTAMP': timestamp,\n      'OK-ACCESS-PASSPHRASE': PASSPHRASE,\n      'Content-Type': 'application/json'\n    },\n    symbol: 'WETH'\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -656,
+        608
+      ],
+      "id": "687bd837-4881-4f85-bdba-45901b5dc768",
+      "name": "Generate WETH Quote URL with Auth"
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\n\n// YOUR CREDENTIALS (No Project ID needed!)\nconst API_KEY = 'YOUR_OKX_API_KEY';\nconst SECRET_KEY = 'YOUR_OKX_SECRET_KEY';\nconst PASSPHRASE = 'YOUR_OKX_PASSPHRASE';\n\n// Build request details\nconst timestamp = new Date().toISOString();\nconst method = 'GET';\nconst requestPath = '/api/v5/dex/aggregator/quote';\n\n// WBTC (8 decimals)\nconst queryString =\n  '?chainId=1'\n  + '&fromTokenAddress=0x2260fac5e5542a773aa44fbcfedf7c193bc2c599'\n  + '&toTokenAddress=0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'\n  + '&amount=100000000';\n\nconst signString = timestamp + method + requestPath + queryString;\nconst signature = crypto\n  .createHmac('sha256', SECRET_KEY)\n  .update(signString)\n  .digest('base64');\n\nconsole.log('=== OKX WBTC Request ===');\nconsole.log('Timestamp:', timestamp);\nconsole.log('URL:', 'https://web3.okx.com' + requestPath + queryString);\nconsole.log('Sign String:', signString);\nconsole.log('Signature:', signature);\n\nreturn [{\n  json: {\n    url: 'https://web3.okx.com' + requestPath + queryString,\n    headers: {\n      'OK-ACCESS-KEY': API_KEY,\n      'OK-ACCESS-SIGN': signature,\n      'OK-ACCESS-TIMESTAMP': timestamp,\n      'OK-ACCESS-PASSPHRASE': PASSPHRASE\n    },\n    symbol: 'WBTC'\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -656,
+        416
+      ],
+      "id": "88f5da75-9e61-4ed8-91a5-00cb376a65ba",
+      "name": "Generate WBTC Quote URL with Auth"
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "OK-ACCESS-KEY",
+              "value": "={{ $json.headers[\"OK-ACCESS-KEY\"] }}"
+            },
+            {
+              "name": "OK-ACCESS-SIGN",
+              "value": "={{ $json.headers[\"OK-ACCESS-SIGN\"] }}"
+            },
+            {
+              "name": "OK-ACCESS-TIMESTAMP",
+              "value": "={{ $json.headers[\"OK-ACCESS-TIMESTAMP\"] }}"
+            },
+            {
+              "name": "OK-ACCESS-PASSPHRASE",
+              "value": "={{ $json.headers[\"OK-ACCESS-PASSPHRASE\"] }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -432,
+        416
+      ],
+      "id": "9a049813-c8d4-4b36-ab5e-c78cb7d39ef9",
+      "name": "Get OKX DEX Quote – WBTC"
+    },
+    {
+      "parameters": {
+        "amount": 2
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        -208,
+        416
+      ],
+      "id": "7a7b51b1-0b57-4973-8871-8bbbaf5f9d91",
+      "name": "Wait",
+      "webhookId": "7319a4b3-ff8f-4abf-a067-7f9fd49f6d08"
+    },
+    {
+      "parameters": {
+        "amount": 2
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        16,
+        608
+      ],
+      "id": "c364c7b2-3b83-4d89-b149-9a443cae9c65",
+      "name": "Wait1",
+      "webhookId": "6fd73701-d215-4b27-a14a-1e53cfea0cc7"
+    },
+    {
+      "parameters": {
+        "jsCode": "const gasResponse = $json;\n\n// Check if we got a valid response\nif (!gasResponse || !gasResponse.result || !gasResponse.result.ProposeGasPrice) {\n  console.error('Invalid Etherscan response:', JSON.stringify(gasResponse, null, 2));\n  \n  // Use default fallback\n  const defaultGasPrice = 35;\n  const ethPriceUsd = 2500;\n  const gasLimit = 200000; // FIXED: Using 200000 instead of 150000\n  const gasCostEth = (defaultGasPrice * gasLimit) / 1e9;\n  const gasCostUsd = gasCostEth * ethPriceUsd;\n  \n  return [{\n    json: {\n      result: { ProposeGasPrice: defaultGasPrice.toString() },\n      timestamp: new Date().toISOString(),\n      gas_price_gwei: defaultGasPrice,\n      eth_price_usd: ethPriceUsd,\n      gas_cost_per_trade: Math.round(gasCostUsd * 100) / 100,\n      network_status: \"API Failed\",\n      profitable_threshold: Math.round((gasCostUsd / 1000) * 100 * 100) / 100\n    }\n  }];\n}\n\n// Parse gas price\nconst currentGasPrice = Math.max(1, Math.ceil(parseFloat(gasResponse.result.ProposeGasPrice)));\n\nconsole.log(`Current gas price: ${currentGasPrice} gwei`);\n\nconst ethPriceUsd = 2500;\nconst gasLimit = 200000; // FIXED: Using 200000\nconst gasCostEth = (currentGasPrice * gasLimit) / 1e9;\nconst gasCostUsd = gasCostEth * ethPriceUsd;\n\n// Determine network status\nlet networkStatus;\nif (currentGasPrice < 20) networkStatus = \"Low\";\nelse if (currentGasPrice < 35) networkStatus = \"Medium\"; \nelse if (currentGasPrice < 50) networkStatus = \"High\";\nelse networkStatus = \"Extreme\";\n\n// Calculate minimum profitable threshold\nconst minTradeSize = 1000;\nconst profitableThreshold = (gasCostUsd / minTradeSize) * 100;\n\nreturn [{\n  json: {\n    result: { \n      ProposeGasPrice: currentGasPrice.toString() \n    },\n    timestamp: new Date().toISOString(),\n    gas_price_gwei: currentGasPrice,\n    eth_price_usd: ethPriceUsd,\n    gas_cost_per_trade: Math.round(gasCostUsd * 100) / 100,\n    network_status: networkStatus,\n    profitable_threshold: Math.round(profitableThreshold * 100) / 100\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        464,
+        2000
+      ],
+      "id": "23828cc6-5668-4cc0-baef-e6dd593d7144",
+      "name": "Parse Gas Data"
+    },
+    {
+      "parameters": {
+        "jsCode": "const priceData = $json;\nconst ethPrice = priceData.ethereum.usd;\nconst btcPrice = priceData['wrapped-bitcoin'].usd;\n\nreturn [\n  {\n    json: {\n      symbol: \"WETH\",\n      pair: \"ETH/USDC\",\n      exchange: \"coingecko\",  // ✅ ADD THIS LINE\n      price: ethPrice,\n      source: \"coingecko\"\n    }\n  },\n  {\n    json: {\n      symbol: \"WBTC\", \n      pair: \"WBTC/USDC\",\n      exchange: \"coingecko\",  // ✅ ADD THIS LINE\n      price: btcPrice,\n      source: \"coingecko\"\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        16,
+        800
+      ],
+      "id": "a56a2870-e3d8-405c-8951-2998adfed8e2",
+      "name": "Parse CoinGecko Prices"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst response = $json;\nconst dexData = Array.isArray(response) ? response[0] : response;\n\nreturn items.map(item => {\n  const pairInfo = item.json;\n  \n  if (!dexData || !dexData.pair || !dexData.pair.priceUsd) {\n    const basePrice = pairInfo.symbol === 'WETH' ? 2480 : 67800;\n    const variation = (Math.random() - 0.5) * 0.02;\n    const mockPrice = basePrice * (1 + variation);\n    return {\n      json: {\n        pair: pairInfo.pair,\n        symbol: pairInfo.symbol,\n        exchange: \"Uniswap\",\n        price: mockPrice.toString(),\n        source: \"fallback\"\n      }\n    };\n  }\n  \n  // ✅ FIX: Extract symbol from the pair's baseToken\n  const symbol = dexData.pair.baseToken?.symbol || 'WETH';\n  \n  return {\n    json: {\n      pair: `${symbol}/USDC`,\n      symbol: symbol,  // ✅ Use extracted symbol\n      exchange: \"Uniswap\",\n      price: dexData.pair.priceUsd,\n      liquidityUsd: dexData.pair.liquidity?.usd,  // ✅ ADD LIQUIDITY\n      volume24h: dexData.pair.volume?.h24,         // ✅ ADD VOLUME\n      source: \"live\"\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        16,
+        1856
+      ],
+      "id": "917101d1-5c53-4779-ae9c-35b9ce493a67",
+      "name": "Parse Uniswap Price"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Process all DEX data and extract SushiSwap prices\nconst dexData = $input.all();\nconst sushiswapResults = [];\n\n// Process each item\nfor (const item of dexData) {\n  const data = item.json;\n  \n  // Only process SushiSwap entries\n  if (data.dexId !== 'sushiswap') continue;\n  \n  const baseSymbol = data.baseToken?.symbol;\n  const quoteSymbol = data.quoteToken?.symbol;\n  \n  // Check if it's a WETH or WBTC pair\n  const isTargetPair = \n    baseSymbol === 'WETH' || baseSymbol === 'WBTC' ||\n    quoteSymbol === 'WETH' || quoteSymbol === 'WBTC';\n  \n  if (!isTargetPair) continue;\n  \n  // Extract price and validate\n  const price = parseFloat(data.priceUsd);\n  if (!price || price <= 0) continue;\n  \n  // Determine primary token for tracking\n  const primarySymbol = ['WETH', 'WBTC'].includes(baseSymbol) ? baseSymbol : 'WBTC';\n  \n  // Build result object\n  sushiswapResults.push({\n    pair: `${baseSymbol}/${quoteSymbol}`,\n    symbol: primarySymbol,\n    exchange: 'SushiSwap',\n    price: Number(price.toFixed(2)),\n    source: 'dexscreener',\n    \n    // Additional useful data\n    liquidityUsd: parseFloat(data.liquidity?.usd || 0),\n    volume24h: parseFloat(data.volume?.h24 || 0),\n    priceChange24h: parseFloat(data.priceChange?.h24 || 0),\n    \n    // Transaction counts\n    txnCount24h: (data.txns?.h24?.buys || 0) + (data.txns?.h24?.sells || 0),\n    \n    // Identifiers\n    pairAddress: data.pairAddress,\n    url: data.url,\n    \n    // Token details\n    baseToken: {\n      symbol: baseSymbol,\n      address: data.baseToken?.address\n    },\n    quoteToken: {\n      symbol: quoteSymbol,\n      address: data.quoteToken?.address\n    }\n  });\n}\n\nconsole.log(`Found ${sushiswapResults.length} SushiSwap pairs`);\nsushiswapResults.forEach(pair => {\n  console.log(`  ${pair.pair}: $${pair.price.toFixed(2)} (Liquidity: $${pair.liquidityUsd.toLocaleString()})`);\n});\n\n// Return as n8n items\nreturn sushiswapResults.map(pair => ({ json: pair }));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        16,
+        1376
+      ],
+      "id": "eb2c2c77-ce97-4a79-b770-94f4cdb6e3d1",
+      "name": "Parse SushiSwap Prices",
+      "alwaysOutputData": false,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $json;\n\nconsole.log('1inch API Response:', JSON.stringify(response, null, 2));\n\n// Get pair info - adjust this based on your workflow structure\nconst pairInfo = { symbol: 'WETH', pair: 'ETH/USDC' };\n\nlet price = 0;\nlet success = false;\n\ntry {\n  if (response && response.dstAmount) {\n    // 1inch quote calculation\n    const srcAmount = 1000000000000000000; // 1 ETH in wei (18 decimals)\n    const dstAmount = parseFloat(response.dstAmount); // USDT amount (6 decimals)\n    \n    // Convert to actual token amounts\n    const ethAmount = srcAmount / 1e18; // Convert from wei to ETH\n    const usdtAmount = dstAmount / 1e6;  // Convert from USDT decimals to USD\n    \n    price = usdtAmount / ethAmount;\n    success = true;\n    \n    console.log(`1inch calculated WETH price: $${price}`);\n    console.log(`1 ETH gets ${usdtAmount} USDT`);\n  }\n} catch (error) {\n  console.error('1inch processing error:', error);\n}\n\n// Fallback if processing fails\nif (!success || price === 0) {\n  console.log('1inch processing failed, using fallback price');\n  price = 4482; // Close to the actual result\n}\n\nreturn [{\n  json: {\n    pair: pairInfo.pair,\n    symbol: pairInfo.symbol,\n    exchange: \"1inch\",\n    toTokenAmount: response?.dstAmount || \"0\",\n    fromTokenAmount: \"1000000000000000000\",\n    price: price.toString(),\n    source: success ? \"1inch_api\" : \"fallback\"\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        16,
+        992
+      ],
+      "id": "d34bdfbb-9153-4b48-af00-6b982a757a45",
+      "name": "Parse 1inch WETH Price",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $json;\nconst pairInfo = { symbol: 'WBTC', pair: 'WBTC/USDC' };\n\nlet price = 0;\nlet success = false;\n\ntry {\n  if (response && response.dstAmount) {\n    const srcAmount = 100000000; // 1 WBTC in 8 decimals\n    const dstAmount = parseFloat(response.dstAmount); // USDT amount (6 decimals)\n    \n    const btcAmount = srcAmount / 1e8;  // Convert to BTC\n    const usdtAmount = dstAmount / 1e6; // Convert to USD\n    \n    price = usdtAmount / btcAmount;\n    success = true;\n    \n    console.log(`1inch calculated WBTC price: $${price}`);\n  }\n} catch (error) {\n  console.error('1inch WBTC processing error:', error);\n}\n\nif (!success || price === 0) {\n  price = 116000; // Fallback\n}\n\nreturn [{\n  json: {\n    pair: pairInfo.pair,\n    symbol: pairInfo.symbol,\n    exchange: \"1inch\",\n    toTokenAmount: response?.dstAmount || \"0\",\n    fromTokenAmount: \"100000000\",\n    price: price.toString(),\n    source: success ? \"1inch_api\" : \"fallback\"\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        16,
+        1184
+      ],
+      "id": "a504d243-16ad-41ef-8d73-e9a5aaa0b816",
+      "name": "Parse 1inch WBTC Price",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Input: multiple normalized quotes for WETH + WBTC (mixed)\n// Output: only fresh, inlier quotes\n\nconst items = $input.all().map(i => i.json);\nconst now = Date.now();\n\n// 1) drop stale - use expiresAt if available, otherwise fallback to ttlSec\nconst fresh = items.filter(q => q.expiresAt ? (now <= q.expiresAt) : ((now - q.ts) <= q.ttlSec * 1000));\n\n// group by symbol\nconst bySym = fresh.reduce((m, q) => {\n  m[q.symbol] = m[q.symbol] || [];\n  m[q.symbol].push(q);\n  return m;\n}, {});\n\n// helper: IQR range filter\nfunction iqrFilter(quotes) {\n  if (quotes.length <= 2) return quotes;\n  const arr = quotes.map(q => q.price).sort((a,b)=>a-b);\n  const q1 = arr[Math.floor(arr.length*0.25)];\n  const q3 = arr[Math.floor(arr.length*0.75)];\n  const iqr = q3 - q1;\n  const low = q1 - 1.5*iqr;\n  const high = q3 + 1.5*iqr;\n  return quotes.filter(q => q.price >= low && q.price <= high);\n}\n\nconst cleaned = [];\nfor (const sym of Object.keys(bySym)) {\n  const inliers = iqrFilter(bySym[sym]);\n  // also enforce max 5% cross-venue spread sanity\n  if (inliers.length >= 2) {\n    const prices = inliers.map(q=>q.price);\n    const minP = Math.min(...prices), maxP = Math.max(...prices);\n    const spreadPct = (maxP - minP) / minP * 100;\n    if (spreadPct > 5) {\n      // keep the closest cluster (median ±2%)\n      const median = prices.sort((a,b)=>a-b)[Math.floor(prices.length/2)];\n      const band = inliers.filter(q => Math.abs((q.price - median)/median) <= 0.02);\n      cleaned.push(...(band.length ? band : inliers));\n    } else {\n      cleaned.push(...inliers);\n    }\n  } else {\n    cleaned.push(...inliers);\n  }\n}\n\nreturn cleaned.map(q => ({ json: q }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        912,
+        928
+      ],
+      "id": "954ac6a8-17a7-454e-b2d8-cdff7bb98142",
+      "name": "Filter Quotes (stale/outliers)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Add simple constant-product price impact + venue fee model\n// impact ≈ trade_usd / (2 * liquidity_usd)\n\nconst TRADE_USD_DEFAULT = 1000;\n\n// fee bps by venue (rough defaults; adjust to your pools)\nconst feeBps = {\n  'Uniswap': 30,     // v2/v3 common pool\n  'SushiSwap': 30,\n  '1inch': 5,        // aggregator fee/est\n  'OKX DEX': 5\n};\n\nconst items = $input.all().map(i => i.json);\n\nconst out = items.map(q => {\n  const tradeUsd = TRADE_USD_DEFAULT;\n  const liq = Number(q.liquidityUsd) || 0;\n\n  // impact only if we have liquidity\n  let impactPct = 0;\n  if (liq > 0) {\n    impactPct = tradeUsd / (2 * liq); // dimensionless\n  }\n\n  const bps = feeBps[q.exchange] ?? 20;\n  const feePct = bps / 10000;\n\n  // Effective prices when buying vs selling (slippage directions differ)\n  const effectiveBuy  = q.price * (1 + impactPct + feePct);\n  const effectiveSell = q.price * (1 - impactPct - feePct);\n\n  return {\n    ...q,\n    tradeUsd,\n    feeBps: bps,\n    impactPct: Number((impactPct*100).toFixed(4)), // for logging %\n    effectiveBuy,\n    effectiveSell\n  };\n});\n\nreturn out.map(x => ({ json: x }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1136,
+        928
+      ],
+      "id": "b3be8c1f-d4de-4ff9-8caa-f491343a4ef2",
+      "name": "Enrich Quotes (impact & fees)"
+    },
+    {
+      "parameters": {
+        "numberInputs": 8
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        240,
+        992
+      ],
+      "id": "27ae8dd8-117d-4fba-81ae-7075609465da",
+      "name": "Merge All Price Sources",
+      "executeOnce": false
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normalize ALL quotes in one pass\nconst items = $input.all();\nconst now = Date.now();\n\n// Pre-process Kraken quotes that have 'timestamp' instead of 'ts'\nconst preprocessed = items.map(item => {\n  const data = item.json;\n  if (data.source === 'kraken_spot' && data.timestamp && !data.ts) {\n    return {\n      json: {\n        ...data,\n        ts: new Date(data.timestamp).getTime()\n      }\n    };\n  }\n  return item;\n});\n\n// Use preprocessed items instead of raw items\nconst normalizedInput = preprocessed;\n\nfunction nullableNum(n) {\n  const v = Number(n);\n  return Number.isFinite(v) ? v : null;\n}\n\n// TTL per venue (seconds)\nconst ttlMap = {\n  'Uniswap': 20,\n  'SushiSwap': 20,\n  '1inch': 15,\n  'OKX DEX': 15,\n  'coingecko': 60\n};\n\nconst normalized = normalizedInput.map(item => {\n  const inItem = item.json;\n  \n  // Derive liquidity/volume fields if present\n  const liquidityUsd = nullableNum(inItem.liquidity?.usd ?? inItem.liquidityUsd);\n  const volume24h = nullableNum(inItem.volume?.h24 ?? inItem.volume24h);\n  \n  const ttlSec = ttlMap[inItem.exchange] ?? 30;\n  const expiresAt = now + ttlSec * 1000;\n  \n  // Minimal schema\n  const out = {\n    pair: inItem.pair || (inItem.symbol === 'WETH' ? 'ETH/USDC' : 'WBTC/USDC'),\n    symbol: (inItem.symbol || '').toUpperCase(),\n    exchange: inItem.exchange,\n    route: inItem.exchange === '1inch' || inItem.exchange === 'OKX DEX' ? 'aggregator' : 'pool',\n    price: nullableNum(inItem.price),\n    source: inItem.source || 'unknown',\n    ts: now,\n    ttlSec: ttlSec,\n    expiresAt: expiresAt,\n    latencyMs: nullableNum(inItem.latencyMs),\n    liquidityUsd: liquidityUsd,\n    volume24h: volume24h,\n    toTokenAmount: inItem.toTokenAmount,\n    fromTokenAmount: inItem.fromTokenAmount,\n    url: inItem.url,\n    pairAddress: inItem.pairAddress\n  };\n  \n  // Basic guards\n  if (!out.price || out.price <= 0) {\n    console.warn(`Normalize: invalid price from ${out.exchange}, skipping`);\n    return null;\n  }\n  if (!out.symbol || !/^(WETH|WBTC)$/.test(out.symbol)) {\n    console.warn(`Normalize: unexpected symbol \"${out.symbol}\", skipping`);\n    return null;\n  }\n  \n  // Unique id for debugging\n  out.sourceId = `${out.exchange}:${out.symbol}:${out.ts}`;\n  \n  return out;\n}).filter(item => item !== null); // Remove any failed normalizations\n\nconsole.log(`Normalized ${normalized.length} quotes from ${items.length} sources`);\n\nreturn normalized.map(item => ({ json: item }));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        464,
+        1088
+      ],
+      "id": "80643089-692c-4949-9bfe-efcac5232914",
+      "name": "Normalize All Quotes",
+      "executeOnce": false
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "appybuVA6JzvODuVt",
+          "mode": "list",
+          "cachedResultName": "Arbitrage Bot",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblG0eFbUU08D6DZH",
+          "mode": "list",
+          "cachedResultName": "Gas_Tracker",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt/tblG0eFbUU08D6DZH"
+        },
+        "returnAll": false,
+        "limit": 10,
+        "options": {},
+        "sort": {
+          "property": [
+            {
+              "field": "timestamp",
+              "direction": "desc"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1136,
+        1520
+      ],
+      "id": "6cf5dfc0-96d7-4bbe-a747-10c048b69f0e",
+      "name": "Get Gas History",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "Crv68RgcZ1H8DlUD",
+          "name": "arbitrage_airtable"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\n// Check if we have enough data\nif (items.length < 3) {\n  console.log('Insufficient historical data for trend analysis');\n  return [{\n    json: {\n      has_trend_data: false,\n      data_points: items.length,\n      message: 'Need at least 3 historical records'\n    }\n  }];\n}\n\n// Extract gas prices\nconst gasPrices = items.map(item => item.json.gas_price_gwei).filter(p => p != null);\nconst gasCosts = items.map(item => item.json.gas_cost_per_trade).filter(c => c != null);\n\n// Calculate moving average\nconst avgGasPrice = gasPrices.reduce((sum, p) => sum + p, 0) / gasPrices.length;\nconst avgGasCost = gasCosts.reduce((sum, c) => sum + c, 0) / gasCosts.length;\n\n// Calculate volatility (standard deviation)\nconst variance = gasPrices.reduce((sum, p) => sum + Math.pow(p - avgGasPrice, 2), 0) / gasPrices.length;\nconst volatility = Math.sqrt(variance);\n\n// Calculate trend (comparing recent vs older)\nconst recentAvg = gasPrices.slice(0, 3).reduce((sum, p) => sum + p, 0) / 3;\nconst olderAvg = gasPrices.slice(-3).reduce((sum, p) => sum + p, 0) / 3;\nconst trendDirection = recentAvg > olderAvg ? 'increasing' : recentAvg < olderAvg ? 'decreasing' : 'stable';\nconst trendStrength = Math.abs(recentAvg - olderAvg) / olderAvg * 100;\n\n// Determine if current conditions are favorable\nconst currentGas = gasPrices[0]; // Most recent\nconst gasVsAverage = ((currentGas - avgGasPrice) / avgGasPrice) * 100;\n\nlet tradingWindow;\nif (currentGas < avgGasPrice - volatility) {\n  tradingWindow = 'Excellent'; // Below average by 1 std dev\n} else if (currentGas < avgGasPrice) {\n  tradingWindow = 'Good'; // Below average\n} else if (currentGas < avgGasPrice + volatility) {\n  tradingWindow = 'Fair'; // Above average but within 1 std dev\n} else {\n  tradingWindow = 'Poor'; // Above average by more than 1 std dev\n}\n\nconsole.log(`Gas Trend Analysis:\n  - Moving Avg: ${avgGasPrice.toFixed(2)} gwei\n  - Current: ${currentGas} gwei (${gasVsAverage.toFixed(1)}% vs avg)\n  - Volatility: ${volatility.toFixed(2)} gwei\n  - Trend: ${trendDirection} (${trendStrength.toFixed(1)}%)\n  - Window: ${tradingWindow}`);\n\nreturn [{\n  json: {\n    has_trend_data: true,\n    data_points: items.length,\n    \n    // Moving averages\n    avg_gas_price_gwei: Number(avgGasPrice.toFixed(2)),\n    avg_gas_cost_usd: Number(avgGasCost.toFixed(2)),\n    \n    // Current vs average\n    current_gas_gwei: currentGas,\n    gas_vs_average_pct: Number(gasVsAverage.toFixed(2)),\n    \n    // Volatility\n    volatility_gwei: Number(volatility.toFixed(2)),\n    volatility_pct: Number((volatility / avgGasPrice * 100).toFixed(2)),\n    \n    // Trend\n    trend_direction: trendDirection,\n    trend_strength_pct: Number(trendStrength.toFixed(2)),\n    \n    // Trading recommendation\n    historical_trading_window: tradingWindow,\n    \n    // Metadata\n    analyzed_at: new Date().toISOString(),\n    lookback_minutes: 50 // Assuming 5-min intervals for 10 records\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1360,
+        1520
+      ],
+      "id": "74194bbc-751f-4d2f-9047-0311f2a0d66c",
+      "name": "Calculate Gas Trends"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nconsole.log('=== DATA ARRIVING AT CALCULATE ARBITRAGE ===');\nconsole.log('Total items:', items.length);\n\n// Check for trend data specifically\nconst trend = items.find(i => i.json?.has_trend_data);\nif (trend) {\n  console.log('✅ Trend data found:', {\n    avg_gas: trend.json.avg_gas_price_gwei,\n    current_gas: trend.json.current_gas_gwei,\n    window: trend.json.historical_trading_window\n  });\n} else {\n  console.log('❌ NO TREND DATA FOUND!');\n}\n\nreturn items;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2032,
+        1184
+      ],
+      "id": "1fa70d60-1d0e-46d5-aee9-3df16bf92075",
+      "name": "DEBUG",
+      "executeOnce": false
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "appybuVA6JzvODuVt",
+          "mode": "list",
+          "cachedResultName": "Arbitrage Bot",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tbl7ruZHDARaZ6ESm",
+          "mode": "list",
+          "cachedResultName": "ML_Thresholds",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt/tbl7ruZHDARaZ6ESm"
+        },
+        "returnAll": false,
+        "limit": 1,
+        "options": {},
+        "sort": {
+          "property": [
+            {
+              "field": "timestamp",
+              "direction": "desc"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1360,
+        1712
+      ],
+      "id": "f71f0555-df46-4fd9-8565-2c3af65497e1",
+      "name": "Get Latest ML Threshold",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "Crv68RgcZ1H8DlUD",
+          "name": "arbitrage_airtable"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://s1.ripple.com:51234/",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"method\": \"amm_info\",\n  \"params\": [{\n    \"asset\": {\n      \"currency\": \"XRP\"\n    },\n    \"asset2\": {\n      \"currency\": \"USD\",\n      \"issuer\": \"rhub8VRN55s94qWKDv6jmDy1pUykJzF3wq\"\n    },\n    \"ledger_index\": \"validated\"\n  }]\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -656,
+        2176
+      ],
+      "id": "fe157755-d6fc-461d-8b24-de4c4e5f332a",
+      "name": "Get XRPL Prices"
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $json;\n\nconsole.log('📊 === XRPL AMM DATA ===');\n\n// Check for valid response\nif (!response || !response.result || !response.result.amm) {\n  console.log('❌ Invalid XRPL response');\n  return [{\n    json: {\n      exchange: 'XRPL_AMM',\n      pair: 'XRP/USD',\n      symbol: 'XRP',\n      price: null,\n      error: 'Invalid response',\n      source: 'xrpl_native'\n    }\n  }];\n}\n\nconst amm = response.result.amm;\n\n// Extract amounts - XRPL format can vary\nlet xrpAmount = 0;\nlet usdAmount = 0;\n\n// amount is XRP (string with drops)\nif (typeof amm.amount === 'string') {\n  xrpAmount = parseFloat(amm.amount) / 1000000; // Convert drops to XRP\n} else {\n  xrpAmount = parseFloat(amm.amount);\n}\n\n// amount2 is USD (object with value)\nif (amm.amount2 && amm.amount2.value) {\n  usdAmount = parseFloat(amm.amount2.value);\n}\n\n// Calculate price from pool ratio\nconst xrpPrice = usdAmount / xrpAmount;\n\nconsole.log(`XRPL AMM Pool:`);\nconsole.log(`  XRP Reserves: ${xrpAmount.toFixed(2)} XRP`);\nconsole.log(`  USD Reserves: $${usdAmount.toFixed(2)}`);\nconsole.log(`  XRP Price: $${xrpPrice.toFixed(6)}`);\n\nconst liquidityUsd = usdAmount * 2;\n\nreturn [{\n  json: {\n    exchange: 'XRPL_AMM',\n    pair: 'XRP/USD',\n    symbol: 'XRP',\n    price: Number(xrpPrice.toFixed(6)),\n    liquidityUsd: liquidityUsd,\n    xrp_reserves: xrpAmount,\n    usd_reserves: usdAmount,\n    source: 'xrpl_native',\n    timestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -432,
+        2176
+      ],
+      "id": "5f7cdf41-b3dd-4929-803b-76f60afde2be",
+      "name": "Parse XRPL Price"
+    },
+    {
+      "parameters": {
+        "url": "https://api.coingecko.com/api/v3/simple/price",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "ids",
+              "value": "ripple"
+            },
+            {
+              "name": "vs_currencies",
+              "value": "usd"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -656,
+        2368
+      ],
+      "id": "4f6cf178-3c73-481b-8059-dec9fe31c980",
+      "name": "Get ETH XRP Price"
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $json;\n\nconst xrpPrice = response.ripple?.usd || 0;\n\nconsole.log(`Ethereum XRP Price (via CoinGecko): $${xrpPrice}`);\n\nreturn [{\n  json: {\n    exchange: 'Ethereum',\n    pair: 'XRP/USD',\n    symbol: 'XRP',\n    price: xrpPrice,\n    source: 'coingecko_ethereum'\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -432,
+        2368
+      ],
+      "id": "b2ddc68b-3c80-4946-bd41-1f5df2dfd707",
+      "name": "Parse ETH XRP Price"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nconsole.log('\\n🌉 === XRPL BRIDGE OPPORTUNITY ANALYSIS ===');\n\n// Find XRPL and Ethereum XRP prices\nconst xrplPrice = items.find(i => i.json?.exchange === 'XRPL_AMM');\nconst ethPrice = items.find(i => i.json?.exchange === 'Ethereum' && i.json?.symbol === 'XRP');\n\nif (!xrplPrice || !ethPrice) {\n  console.log('❌ Missing price data for comparison');\n  return [{\n    json: {\n      error: 'Insufficient data',\n      timestamp: new Date().toISOString()\n    }\n  }];\n}\n\nconst xrplPriceValue = Number(xrplPrice.json.price);\nconst ethPriceValue = Number(ethPrice.json.price);\n\n// Calculate arbitrage opportunities in both directions\nconst buyXRPL_SellETH = {\n  direction: 'XRPL→ETH',\n  buyPrice: xrplPriceValue,\n  sellPrice: ethPriceValue,\n  spreadPercent: ((ethPriceValue - xrplPriceValue) / xrplPriceValue) * 100\n};\n\nconst buyETH_SellXRPL = {\n  direction: 'ETH→XRPL',\n  buyPrice: ethPriceValue,\n  sellPrice: xrplPriceValue,\n  spreadPercent: ((xrplPriceValue - ethPriceValue) / ethPriceValue) * 100\n};\n\n// Determine best direction\nconst bestDirection = buyXRPL_SellETH.spreadPercent > buyETH_SellXRPL.spreadPercent \n  ? buyXRPL_SellETH \n  : buyETH_SellXRPL;\n\nconsole.log(`\\nPrice Comparison:`);\nconsole.log(`  XRPL: $${xrplPriceValue.toFixed(6)}`);\nconsole.log(`  ETH:  $${ethPriceValue.toFixed(6)}`);\nconsole.log(`  Spread: ${bestDirection.spreadPercent.toFixed(2)}% (${bestDirection.direction})`);\n\n// Calculate profitability\nconst tradeSize = 1000; // $1000 trade\nconst bridgeFeePercent = 0.25; // 0.25% bridge fee (typical)\nconst gasEstimate = 2; // $2 for both chains\n\nconst grossProfit = (bestDirection.spreadPercent / 100) * tradeSize;\nconst bridgeCost = (bridgeFeePercent / 100) * tradeSize;\nconst totalCosts = bridgeCost + gasEstimate;\nconst netProfit = grossProfit - totalCosts;\n\nconsole.log(`\\nProfitability Analysis ($${tradeSize} trade):`);\nconsole.log(`  Gross Profit: $${grossProfit.toFixed(2)} (${bestDirection.spreadPercent.toFixed(2)}%)`);\nconsole.log(`  Bridge Fee:   -$${bridgeCost.toFixed(2)} (${bridgeFeePercent}%)`);\nconsole.log(`  Gas Costs:    -$${gasEstimate.toFixed(2)}`);\nconsole.log(`  Net Profit:   $${netProfit.toFixed(2)}`);\n\n// Determine opportunity quality\nlet opportunityQuality = 'None';\nlet wouldExecute = false;\n\nif (netProfit > 15) {\n  opportunityQuality = 'Excellent';\n  wouldExecute = true;\n  console.log('✅ EXCELLENT OPPORTUNITY - Would execute if bridging enabled');\n} else if (netProfit > 8) {\n  opportunityQuality = 'Good';\n  wouldExecute = true;\n  console.log('✅ GOOD OPPORTUNITY - Would execute if bridging enabled');\n} else if (netProfit > 3) {\n  opportunityQuality = 'Poor';\n  wouldExecute = false;\n  console.log('⚠️ FAIR OPPORTUNITY - Marginal profit, would skip');\n} else if (netProfit > 0) {\n  opportunityQuality = 'Poor';\n  wouldExecute = false;\n  console.log('⚠️ POOR OPPORTUNITY - Not worth bridge risk');\n} else {\n  opportunityQuality = 'None';\n  wouldExecute = false;\n  console.log('❌ NO OPPORTUNITY - Negative after costs');\n}\n\n// Calculate what spread would be needed for profitability\nconst minSpreadForProfit = ((totalCosts / tradeSize) * 100).toFixed(2);\nconsole.log(`\\nMinimum spread needed: ${minSpreadForProfit}% (to break even after costs)`);\n\nreturn [{\n  json: {\n    timestamp: new Date().toISOString(),\n    xrpl_xrp_price: xrplPriceValue,\n    eth_xrp_price: ethPriceValue,\n    best_direction: bestDirection.direction,\n    spread_percent: Number(bestDirection.spreadPercent.toFixed(2)),\n    potential_profit_usd: Number(grossProfit.toFixed(2)),\n    bridge_fee_estimate: Number(bridgeCost.toFixed(2)),\n    gas_estimate: gasEstimate,\n    net_profit_after_bridge: Number(netProfit.toFixed(2)),\n    opportunity_quality: opportunityQuality,\n    would_execute: wouldExecute,\n    trade_size_usd: tradeSize,\n    min_spread_needed: Number(minSpreadForProfit),\n    xrpl_liquidity_usd: xrplPrice.json.liquidityUsd || null\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        16,
+        2272
+      ],
+      "id": "61cf45ab-c2cc-41dd-a085-3b3f4184844a",
+      "name": "Calculate XRPL Opportunity",
+      "executeOnce": false
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "appybuVA6JzvODuVt",
+          "mode": "list",
+          "cachedResultName": "Arbitrage Bot",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblMoau836fPRwhJh",
+          "mode": "list",
+          "cachedResultName": "XRPL_Opportunities",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt/tblMoau836fPRwhJh"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "would_execute": "={{ $json.would_execute }}",
+            "timestamp": "={{ $json.timestamp }}",
+            "xrpl_xrp_price": "={{ $json.xrpl_xrp_price }}",
+            "eth_xrp_price": "={{ $json.eth_xrp_price }}",
+            "spread_percent": "={{ $json.spread_percent }}",
+            "potential_profit_usd": "={{ $json.potential_profit_usd }}",
+            "bridge_fee_estimate": "={{ $json.bridge_fee_estimate }}",
+            "net_profit_after_bridge": "={{ $json.net_profit_after_bridge }}\n",
+            "opportunity_quality": "={{ $json.opportunity_quality }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "timestamp",
+              "displayName": "timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "xrpl_xrp_price",
+              "displayName": "xrpl_xrp_price",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "eth_xrp_price",
+              "displayName": "eth_xrp_price",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "spread_percent",
+              "displayName": "spread_percent",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "potential_profit_usd",
+              "displayName": "potential_profit_usd",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "bridge_fee_estimate",
+              "displayName": "bridge_fee_estimate",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "net_profit_after_bridge",
+              "displayName": "net_profit_after_bridge",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "opportunity_quality",
+              "displayName": "opportunity_quality",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "Excellent",
+                  "value": "Excellent"
+                },
+                {
+                  "name": "Good",
+                  "value": "Good"
+                },
+                {
+                  "name": "Poor",
+                  "value": "Poor"
+                },
+                {
+                  "name": "None",
+                  "value": "None"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "would_execute",
+              "displayName": "would_execute",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        2272
+      ],
+      "id": "ba256e74-4c92-47b2-a202-360fc566b3d2",
+      "name": "Store XRPL Opportunity",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "Crv68RgcZ1H8DlUD",
+          "name": "arbitrage_airtable"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -208,
+        2272
+      ],
+      "id": "dfa2bd8d-5684-4008-8506-078c42bf13f9",
+      "name": "Merge XRP Prices"
+    },
+    {
+      "parameters": {
+        "url": "https://api.kraken.com/0/public/Ticker",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "pair",
+              "value": "XETHZUSD,XXBTZUSD"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -208,
+        2528
+      ],
+      "id": "f1286a4a-1558-4dfb-a70a-067727e788e2",
+      "name": "Get Kraken Prices"
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $json;\n\nconsole.log('📊 === KRAKEN PRICES ===');\n\nif (!response.result) {\n  console.log('❌ Invalid Kraken response');\n  return [];\n}\n\nconst results = [];\n\n// Parse ETH price\nif (response.result.XETHZUSD) {\n  const ethData = response.result.XETHZUSD;\n  const ethPrice = parseFloat(ethData.c[0]); // Last trade price\n  const bid = parseFloat(ethData.b[0]);\n  const ask = parseFloat(ethData.a[0]);\n  const volume = parseFloat(ethData.v[1]); // 24h volume in ETH\n  \n  results.push({\n    json: {\n      pair: 'ETH/USD',\n      symbol: 'WETH',\n      exchange: 'Kraken',\n      route: 'cex',\n      price: ethPrice,\n      source: 'kraken_spot',\n      volume24h: volume * ethPrice,\n      bid: bid,\n      ask: ask,\n      spread: ask - bid,\n      timestamp: new Date().toISOString()\n    }\n  });\n  \n  console.log(`Kraken ETH: $${ethPrice.toFixed(2)} (bid/ask: $${bid.toFixed(2)}/$${ask.toFixed(2)})`);\n}\n\n// Parse BTC price\nif (response.result.XXBTZUSD) {\n  const btcData = response.result.XXBTZUSD;\n  const btcPrice = parseFloat(btcData.c[0]);\n  const bid = parseFloat(btcData.b[0]);\n  const ask = parseFloat(btcData.a[0]);\n  const volume = parseFloat(btcData.v[1]);\n  \n  results.push({\n    json: {\n      pair: 'BTC/USD',\n      symbol: 'WBTC',\n      exchange: 'Kraken',\n      route: 'cex',\n      price: btcPrice,\n      source: 'kraken_spot',\n      volume24h: volume * btcPrice,\n      bid: bid,\n      ask: ask,\n      spread: ask - bid,\n      timestamp: new Date().toISOString()\n    }\n  });\n  \n  console.log(`Kraken BTC: $${btcPrice.toFixed(2)} (bid/ask: $${bid.toFixed(2)}/$${ask.toFixed(2)})`);\n}\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        16,
+        2528
+      ],
+      "id": "989143d9-9bdc-47da-9d2d-51cf4b01ae82",
+      "name": "Parse Kraken Prices"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all().map(i => i.json);\n\nconsole.log('\\n⭐ === QUOTE QUALITY SCORING ===');\n\nconst scored = items.map(quote => {\n  let qualityScore = 100; // Start at perfect\n  let qualityReasons = [];\n  \n  // 1. Route type score (CEX > Aggregator > DEX)\n  if (quote.route === 'cex') {\n    qualityScore += 10;\n    qualityReasons.push('CEX: +10');\n  } else if (quote.route === 'aggregator') {\n    qualityScore += 5;\n    qualityReasons.push('Aggregator: +5');\n  }\n  \n  // 2. Liquidity score\n  if (quote.liquidityUsd) {\n    if (quote.liquidityUsd > 50000000) { // $50M+\n      qualityScore += 20;\n      qualityReasons.push('High liquidity: +20');\n    } else if (quote.liquidityUsd > 10000000) { // $10M+\n      qualityScore += 10;\n      qualityReasons.push('Good liquidity: +10');\n    } else if (quote.liquidityUsd < 1000000) { // < $1M\n      qualityScore -= 15;\n      qualityReasons.push('Low liquidity: -15');\n    }\n  }\n  \n  // 3. Volume score\n  if (quote.volume24h) {\n    if (quote.volume24h > 10000000) { // $10M+ volume\n      qualityScore += 15;\n      qualityReasons.push('High volume: +15');\n    } else if (quote.volume24h < 100000) { // < $100K\n      qualityScore -= 10;\n      qualityReasons.push('Low volume: -10');\n    }\n  }\n  \n  // 4. Spread/slippage score (lower is better)\n  if (quote.spread) {\n    const spreadBps = (quote.spread / quote.price) * 10000;\n    if (spreadBps < 5) {\n      qualityScore += 10;\n      qualityReasons.push('Tight spread: +10');\n    } else if (spreadBps > 20) {\n      qualityScore -= 15;\n      qualityReasons.push('Wide spread: -15');\n    }\n  }\n  \n  // 5. Impact score (lower is better)\n  if (quote.impactPct > 1) { // > 1% impact\n    qualityScore -= 20;\n    qualityReasons.push('High impact: -20');\n  } else if (quote.impactPct > 0.5) {\n    qualityScore -= 10;\n    qualityReasons.push('Medium impact: -10');\n  } else if (quote.impactPct < 0.1) {\n    qualityScore += 10;\n    qualityReasons.push('Low impact: +10');\n  }\n  \n  // 6. Source reliability\n  const reliableSources = ['coingecko', 'kraken_spot', 'live', '1inch_api'];\n  if (reliableSources.includes(quote.source)) {\n    qualityScore += 5;\n    qualityReasons.push('Reliable source: +5');\n  }\n  \n  // Cap score between 0-150\n  qualityScore = Math.max(0, Math.min(150, qualityScore));\n  \n  console.log(`${quote.exchange} ${quote.symbol}: Score ${qualityScore} - ${qualityReasons.join(', ')}`);\n  \n  return {\n    ...quote,\n    qualityScore,\n    qualityReasons: qualityReasons.join('; ')\n  };\n});\n\n// Sort by quality (highest first)\nconst sorted = scored.sort((a, b) => b.qualityScore - a.qualityScore);\n\nconsole.log(`\\nTop 3 quotes by quality:`);\nsorted.slice(0, 3).forEach((q, i) => {\n  console.log(`  ${i+1}. ${q.exchange} (${q.symbol}): ${q.qualityScore} pts - $${q.price.toFixed(2)}`);\n});\n\nreturn sorted.map(q => ({ json: q }));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1360,
+        928
+      ],
+      "id": "c617088f-62c3-4111-b075-2679b373283a",
+      "name": "Score Quote Quality"
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "appybuVA6JzvODuVt",
+          "mode": "list",
+          "cachedResultName": "Arbitrage Bot",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblvphSZ03UMvKaGs",
+          "mode": "list",
+          "cachedResultName": "Opportunities",
+          "cachedResultUrl": "https://airtable.com/appybuVA6JzvODuVt/tblvphSZ03UMvKaGs"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "is_profitable": "={{ $json.is_profitable }}",
+            "pair": "={{ $json.pair }}",
+            "buy_exchange": "={{ $json.buy_exchange}}",
+            "buy_price": "={{ $json.buy_price }}",
+            "sell_exchange": "={{ $json.sell_exchange }}",
+            "sell_price": "={{ $json.sell_price }}",
+            "profit_percent": "={{ $json.profit_percent }}",
+            "gas_price": "={{ $json.gas_price }}",
+            "created_at": "={{ $json.created_at }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "pair",
+              "displayName": "pair",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "buy_exchange",
+              "displayName": "buy_exchange",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "sell_exchange",
+              "displayName": "sell_exchange",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "buy_price",
+              "displayName": "buy_price",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "sell_price",
+              "displayName": "sell_price",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "profit_percent",
+              "displayName": "profit_percent",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "gas_price",
+              "displayName": "gas_price",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "is_profitable",
+              "displayName": "is_profitable",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "created_at",
+              "displayName": "created_at",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        2912,
+        1376
+      ],
+      "id": "1dc8aa0f-8e36-490b-9c5c-78b9775371c5",
+      "name": "Store ALL Opportunities",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "Crv68RgcZ1H8DlUD",
+          "name": "arbitrage_airtable"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Ensure all required fields exist\nconst opportunity = $json;\n\n// Only return if we have valid data\nif (!opportunity.pair) {\n  return []; // Skip invalid entries\n}\n\nreturn [{\n  json: {\n    pair: opportunity.pair,\n    buy_exchange: opportunity.buyExchange || 'Unknown',\n    sell_exchange: opportunity.sellExchange || 'Unknown',\n    buy_price: opportunity.buyPrice || 0,\n    sell_price: opportunity.sellPrice || 0,\n    profit_percent: opportunity.profitPercent || 0,\n    gas_price: opportunity.gasPrice || 0,\n    is_profitable: opportunity.isProfitable || false,\n    created_at: opportunity.executedAt || new Date().toISOString()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2688,
+        1376
+      ],
+      "id": "e49fdf48-fbf6-41b9-8c41-6ebdf4736cf0",
+      "name": "Prepare Opportunity Data"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Loop over input items and add a new field called 'myNewField' to the JSON of each one\nfor (const item of $input.all()) {\n  item.json.myNewField = 1;\n}\nconsole.log(`✅ Stored ${$items().length} opportunities to Airtable`);\n$items().forEach(item => {\n  console.log(`  - ${item.json.pair}: ${item.json.profit_percent}% profit`);\n});\nreturn $items();\nreturn $input.all();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3136,
+        1376
+      ],
+      "id": "beadc25e-e2f8-4037-9bd8-0fcf999553d4",
+      "name": "Monitoring"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Spread Injector for Testing - Add as a node BEFORE Calculate Arbitrage\nconst items = $input.all();\n\n// CONFIGURATION\nconst TEST_MODE = true; // Set to false to pass data through unchanged\nconst SPREAD_PERCENT = 0.25; // Create 0.25% spread (realistic)\n\nif (!TEST_MODE) {\n  console.log('📊 TEST MODE OFF - Using real market data');\n  return items;\n}\n\nconsole.log('🧪 TEST MODE ON - Injecting artificial spreads');\n\nconst modifiedItems = items.map(item => {\n  const data = item.json;\n  \n  // Only modify price quotes with effective prices\n  if (!data.exchange || !data.effectiveBuy || !data.effectiveSell) {\n    return item;\n  }\n  \n  // Create spreads by exchange type\n  let modified = { ...data };\n  \n  if (data.symbol === 'WETH') {\n    // Make OKX DEX cheap to buy from\n    if (data.exchange === 'OKX DEX') {\n      modified.effectiveBuy = data.effectiveBuy * 0.998; // 0.2% cheaper\n    }\n    // Make Uniswap expensive to sell to\n    else if (data.exchange === 'Uniswap') {\n      modified.effectiveSell = data.effectiveSell * 1.002; // 0.2% higher\n    }\n  } else if (data.symbol === 'WBTC') {\n    // Make Kraken cheap to buy from\n    if (data.exchange === 'Kraken') {\n      modified.effectiveBuy = data.effectiveBuy * 0.998;\n    }\n    // Make OKX DEX expensive to sell to\n    else if (data.exchange === 'OKX DEX') {\n      modified.effectiveSell = data.effectiveSell * 1.002;\n    }\n  }\n  \n  return { json: modified };\n});\n\n// Log what we created\nconst wethQuotes = modifiedItems.filter(i => i.json.symbol === 'WETH' && i.json.exchange);\nconst wbtcQuotes = modifiedItems.filter(i => i.json.symbol === 'WBTC' && i.json.exchange);\n\nif (wethQuotes.length > 0) {\n  console.log('WETH test spreads created:');\n  console.log('  - OKX DEX buy price reduced by 0.2%');\n  console.log('  - Uniswap sell price increased by 0.2%');\n  console.log('  - Expected ~0.4% arbitrage opportunity');\n}\n\nif (wbtcQuotes.length > 0) {\n  console.log('WBTC test spreads created:');\n  console.log('  - Kraken buy price reduced by 0.2%');  \n  console.log('  - OKX DEX sell price increased by 0.2%');\n  console.log('  - Expected ~0.4% arbitrage opportunity');\n}\n\nreturn modifiedItems;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        1184
+      ],
+      "id": "aa885cc9-a861-4a6f-9b34-16ddfee03a42",
+      "name": "Test Calculate Arbitrage",
+      "notes": "const TEST_MODE = true; // Set to false to pass data through unchanged\n"
+    }
+  ],
+  "connections": {
+    "Get SushiSwap Price": {
+      "main": [
+        [
+          {
+            "node": "Parse SushiSwap Prices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Parse Pairs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Pairs": {
+      "main": [
+        [
+          {
+            "node": "Get Crypto Prices",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get 1inch Quote - WETH",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get SushiSwap Price",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Uniswap ETH Price",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Gas Price",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Generate WBTC Quote URL with Auth",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Generate WETH Quote URL with Auth",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Gas History",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get 1inch Quote - WBTC",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Latest ML Threshold",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get XRPL Prices",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get ETH XRP Price",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Kraken Prices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Arbitrage": {
+      "main": [
+        [
+          {
+            "node": "Trade Execution",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Prepare Opportunity Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Get Current Gas Recommendation",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Filter Quotes (stale/outliers)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Current Gas Recommendation": {
+      "main": [
+        [
+          {
+            "node": "Merge with Gas Data",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Current Risk Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge with Gas Data": {
+      "main": [
+        [
+          {
+            "node": "Merge with Risk Data",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Get Current Risk Status": {
+      "main": [
+        [
+          {
+            "node": "Merge with Risk Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge with Risk Data": {
+      "main": [
+        [
+          {
+            "node": "DEBUG",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Crypto Prices": {
+      "main": [
+        [
+          {
+            "node": "Parse CoinGecko Prices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Uniswap ETH Price": {
+      "main": [
+        [
+          {
+            "node": "Parse Uniswap Price",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get 1inch Quote - WBTC": {
+      "main": [
+        [
+          {
+            "node": "Parse 1inch WBTC Price",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get 1inch Quote - WETH": {
+      "main": [
+        [
+          {
+            "node": "Parse 1inch WETH Price",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Gas Price": {
+      "main": [
+        [
+          {
+            "node": "Parse Gas Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Trade Execution": {
+      "main": [
+        [
+          {
+            "node": "Daily Performance Calculator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily Performance Calculator": {
+      "main": [
+        [
+          {
+            "node": "Store Trade in Airtable",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Store Real-Time Opportunity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get OKX DEX Quote – WETH": {
+      "main": [
+        [
+          {
+            "node": "WETH→USDC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WBTC→USDC": {
+      "main": [
+        [
+          {
+            "node": "Merge All Price Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WETH→USDC": {
+      "main": [
+        [
+          {
+            "node": "Wait1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate WETH Quote URL with Auth": {
+      "main": [
+        [
+          {
+            "node": "Get OKX DEX Quote – WETH",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate WBTC Quote URL with Auth": {
+      "main": [
+        [
+          {
+            "node": "Get OKX DEX Quote – WBTC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get OKX DEX Quote – WBTC": {
+      "main": [
+        [
+          {
+            "node": "Wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait": {
+      "main": [
+        [
+          {
+            "node": "WBTC→USDC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait1": {
+      "main": [
+        [
+          {
+            "node": "Merge All Price Sources",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Parse Gas Data": {
+      "main": [
+        [
+          {
+            "node": "Store Gas Price Data",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Parse CoinGecko Prices": {
+      "main": [
+        [
+          {
+            "node": "Merge All Price Sources",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Parse Uniswap Price": {
+      "main": [
+        [
+          {
+            "node": "Merge All Price Sources",
+            "type": "main",
+            "index": 6
+          }
+        ]
+      ]
+    },
+    "Parse SushiSwap Prices": {
+      "main": [
+        [
+          {
+            "node": "Merge All Price Sources",
+            "type": "main",
+            "index": 5
+          }
+        ]
+      ]
+    },
+    "Parse 1inch WETH Price": {
+      "main": [
+        [
+          {
+            "node": "Merge All Price Sources",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "Parse 1inch WBTC Price": {
+      "main": [
+        [
+          {
+            "node": "Merge All Price Sources",
+            "type": "main",
+            "index": 4
+          }
+        ]
+      ]
+    },
+    "Filter Quotes (stale/outliers)": {
+      "main": [
+        [
+          {
+            "node": "Enrich Quotes (impact & fees)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrich Quotes (impact & fees)": {
+      "main": [
+        [
+          {
+            "node": "Score Quote Quality",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge All Price Sources": {
+      "main": [
+        [
+          {
+            "node": "Normalize All Quotes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize All Quotes": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Gas History": {
+      "main": [
+        [
+          {
+            "node": "Calculate Gas Trends",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Gas Trends": {
+      "main": [
+        [
+          {
+            "node": "Merge with Gas Data",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "DEBUG": {
+      "main": [
+        [
+          {
+            "node": "Test Calculate Arbitrage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Latest ML Threshold": {
+      "main": [
+        [
+          {
+            "node": "Merge with Gas Data",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "Get XRPL Prices": {
+      "main": [
+        [
+          {
+            "node": "Parse XRPL Price",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get ETH XRP Price": {
+      "main": [
+        [
+          {
+            "node": "Parse ETH XRP Price",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate XRPL Opportunity": {
+      "main": [
+        [
+          {
+            "node": "Store XRPL Opportunity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse XRPL Price": {
+      "main": [
+        [
+          {
+            "node": "Merge XRP Prices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse ETH XRP Price": {
+      "main": [
+        [
+          {
+            "node": "Merge XRP Prices",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge XRP Prices": {
+      "main": [
+        [
+          {
+            "node": "Calculate XRPL Opportunity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Kraken Prices": {
+      "main": [
+        [
+          {
+            "node": "Parse Kraken Prices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Kraken Prices": {
+      "main": [
+        [
+          {
+            "node": "Merge All Price Sources",
+            "type": "main",
+            "index": 7
+          }
+        ]
+      ]
+    },
+    "Score Quote Quality": {
+      "main": [
+        [
+          {
+            "node": "Merge with Gas Data",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Prepare Opportunity Data": {
+      "main": [
+        [
+          {
+            "node": "Store ALL Opportunities",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store ALL Opportunities": {
+      "main": [
+        [
+          {
+            "node": "Monitoring",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test Calculate Arbitrage": {
+      "main": [
+        [
+          {
+            "node": "Calculate Arbitrage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "staticData": {
+    "node:Schedule Trigger": {
+      "recurrenceRules": []
+    }
+  },
+  "tags": [
+    {
+      "name": "Main"
+    }
+  ]
+}
