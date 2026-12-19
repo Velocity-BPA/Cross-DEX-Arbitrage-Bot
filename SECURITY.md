@@ -12,4 +12,4 @@ Email john@velobpa.com. Don't open a public issue for a vulnerability or an expo
 
 ## Known incident
 
-October 2025: an Etherscan API key was committed in `Cross-DEX Arbitrage Monitor.json`. It was removed from the files on 2026-12-19 and is being rotated.
+October 2025: an Etherscan API key was committed in `Cross-DEX Arbitrage Monitor.json`. On 2026-12-19 it was removed from the files and revoked at Etherscan, and a new key was issued and stored in AWS Secrets Manager. The old key in git history no longer works.
