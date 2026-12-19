@@ -1,214 +1,61 @@
-# 🚀 Cross-DEX Arbitrage Bot - BETA
+# Cross-DEX Arbitrage Bot
 
-An advanced multi-exchange arbitrage bot built with N8N, featuring machine learning optimization, dynamic risk management, and comprehensive performance tracking.
+Cross-venue crypto price and spread monitoring. It compares Uniswap, SushiSwap, 1inch, OKX DEX and Kraken, and reports the spread net of gas, fees and slippage. Paper trading only. Nothing here holds funds or trades.
 
-## 📊 Overview
+## Status (December 2026)
 
-This bot monitors price discrepancies across multiple decentralized and centralized exchanges to identify and execute profitable arbitrage opportunities in real-time. Built with a modular architecture, it features ML-driven threshold optimization, gas-aware execution, and sophisticated risk management.
+**The n8n edition in this repo is retired and is being rebuilt.** An [audit](docs/AUDIT-2026-12.md) found the following:
 
-## 📚 Documentation
+- A test node that injects an artificial spread sits in the live path.
+- Missing prices are replaced with made-up ones.
+- 97% of the stored data is synthetic, and the ML threshold was trained on it.
+- On the real data collected (Oct 2025), no opportunity was profitable after costs.
 
-Full project documentation is maintained in Notion:
+The workflows have been inactive since October 2025. The rebuild plan is in [docs/ROADMAP.md](docs/ROADMAP.md): a TypeScript service with Postgres, hosted at cross-dex.velobpa.com.
 
-**[Velocity-BPA — Cross-DEX Arbitrage Bot Suite](https://www.notion.so/Velocity-BPA-Cross-DEX-Arbitrage-Bot-Suite-32b4035692b980f189cefe843421fd69)**
+> [!WARNING]
+> An Etherscan API key was committed to this repo in October 2025 and is still in git history. It has been removed from the files and is being rotated. Treat any key you find in history as revoked.
 
-The Notion page covers system architecture, all eight n8n workflow descriptions, the Airtable data schema (9 tables), API integrations, the ML optimization engine, risk management framework, and key operational learnings.
+## Repository layout
 
-## ✨ Features
+| Path | Contents |
+|---|---|
+| `docs/AUDIT-2026-12.md` | What the n8n edition does, what is broken, what to keep |
+| `docs/ROADMAP.md` | Direction, target architecture, phases |
+| `legacy/n8n-workflows/` | The eight n8n workflow exports (Oct 2025) and their testing guide, with placeholders where keys were |
 
-### Core Capabilities
-- **Multi-Exchange Integration**: Monitors Uniswap, SushiSwap, 1inch, OKX DEX, Kraken, and CoinGecko
-- **Intelligent Price Aggregation**: Normalizes quotes across venues with outlier detection (IQR filtering)
-- **Smart Execution Logic**: Paper trading mode with realistic slippage simulation
-- **Cross-Chain Monitoring**: XRPL-Ethereum bridge opportunity detection
+## The legacy n8n edition
 
-### Advanced Features
-- **🤖 Machine Learning Optimization**
-  - Dynamic threshold adjustment based on historical performance
-  - F1 score optimization for precision/recall balance
-  - Confidence-weighted decision making
-  - Automatic retraining on 15-minute intervals
+The workflows run on n8n with Airtable as storage.
 
-- **⛽ Gas Optimization Engine**
-  - Real-time gas price monitoring via Etherscan
-  - Execution window classification (Optimal/Good/Poor/Avoid)
-  - Opportunity cost tracking for gas-related misses
-  - Predictive optimal window forecasting
+| Workflow | Trigger |
+|---|---|
+| Cross-DEX Arbitrage Monitor | Every 5 minutes |
+| Portfolio Risk Manager | Every 5 minutes |
+| Gas Threshold Optimizer | Every 15 minutes |
+| Exchange Performance Analyzer | Every 4 hours |
+| Daily Performance Aggregator | Daily, 23:59 |
+| ML Threshold | Manual |
+| Historical Data Generator for ML Training | Manual. Writes **synthetic** data. |
+| Advanced Dashboard | Webhook |
 
-- **🛡️ Risk Management System**
-  - Portfolio-based position sizing (10% max per position)
-  - Daily loss limits (2% max drawdown)
-  - Dynamic trade size adjustment based on risk status
-  - Circuit breakers for critical market conditions
+If you import them for study:
 
-- **📈 Performance Analytics**
-  - Exchange reliability rankings
-  - Win rate tracking (overall and ML-guided)
-  - Slippage analysis
-  - 7-day performance trends
+1. Remove the "Test Calculate Arbitrage" node, or set its `TEST_MODE` to `false`.
+2. Delete the fallback prices in "Parse Uniswap Price" and the 1inch parsers.
+3. Don't run the Historical Data Generator against a base you also use for live data.
+4. Use n8n credentials for every key. Don't use the `YOUR_…` placeholders in nodes.
 
-## 🏗️ Architecture
+The audit lists the other known defects.
 
-```
-┌─────────────────┐     ┌─────────────────┐     ┌─────────────────┐
-│  Price Feeds    │────▶│  Normalization  │────▶│  Arbitrage Calc │
-│  (6 exchanges)  │     │  & Filtering    │     │  & Execution    │
-└─────────────────┘     └─────────────────┘     └─────────────────┘
-                                                          │
-                    ┌─────────────────┐                  ▼
-                    │   ML Training    │◀────────┌─────────────────┐
-                    │  (Threshold Opt) │         │    Airtable     │
-                    └─────────────────┘         │   Data Store    │
-                                                 └─────────────────┘
-                                                          ▲
-┌─────────────────┐     ┌─────────────────┐             │
-│ Risk Management │────▶│ Gas Optimization│─────────────┘
-└─────────────────┘     └─────────────────┘
-```
+## Documentation
 
-## 📁 Workflow Components
+Project documentation lives in Notion: [Velocity-BPA — Cross-DEX Arbitrage Bot Suite](https://www.notion.so/Velocity-BPA-Cross-DEX-Arbitrage-Bot-Suite-32b4035692b980f189cefe843421fd69).
 
-| Workflow | Purpose | Schedule |
-|----------|---------|----------|
-| `main_arbitrage.json` | Core arbitrage detection and execution | Every 5 minutes |
-| `ml_training.json` | ML threshold optimization | Every 15 minutes |
-| `gas_optimization.json` | Gas price analysis and threshold adjustment | Every 15 minutes |
-| `risk_management.json` | Portfolio risk assessment | Every 5 minutes |
-| `exchange_performance.json` | Exchange reliability tracking | Every 4 hours |
-| `dashboard.json` | Web-based monitoring dashboard | On-demand webhook |
+## Disclaimer
 
-## 🗂️ Data Schema
+For research and education only. Nothing here is financial advice. Crypto trading carries risks that include total loss, smart-contract failure, MEV competition and exchange outages. Past or simulated results say nothing about future results.
 
-### Airtable Tables
-- `Real_Time_Monitor` - All arbitrage opportunities
-- `Executed_Trades` - Trade execution records
-- `Gas_Tracker` - Historical gas prices
-- `ML_Thresholds` - Model parameters
-- `Risk_Management` - Portfolio risk metrics
-- `Exchange_Performance` - Exchange reliability stats
-- `Gas_Optimization` - Execution window analysis
-- `Position_Limits` - Per-pair exposure tracking
+## License
 
-## 🚦 Getting Started
-
-### Prerequisites
-- N8N instance (v1.0+)
-- Airtable account with base configured
-- API keys for:
-  - Etherscan (gas prices)
-  - 1inch (DEX aggregation)
-  - OKX DEX (requires API credentials)
-  - Optional: Kraken (for CEX prices)
-
-### Installation
-
-1. **Import Workflows**
-   - Import all 6 workflow JSON files into N8N
-   - Configure credentials for each service
-
-2. **Setup Airtable**
-   - Create a new base named "Arbitrage Bot"
-   - Import the provided schema for all tables
-   - Generate API key and configure in N8N
-
-3. **Configure Parameters**
-   ```javascript
-   // In main_arbitrage workflow
-   PORTFOLIO_SIZE = 50000  // Your portfolio size
-   TEST_MODE = true        // Start with paper trading
-   ```
-
-4. **Activate Workflows**
-   - Start with `main_arbitrage` workflow
-   - Once data flowing, activate `ml_training`
-   - Enable remaining workflows after validation
-
-## 📊 Dashboard
-
-Access the real-time dashboard at:
-```
-http://your-n8n-instance/webhook/dashboard
-```
-
-Features:
-- 24-hour P&L tracking
-- ML model performance metrics
-- Exchange reliability rankings
-- Gas optimization status
-- Risk management indicators
-- Recent trade activity feed
-
-## 🧪 Testing Protocol
-
-The bot includes a comprehensive 7-phase testing sequence:
-
-1. **Data Collection** - Validate price feeds
-2. **Arbitrage Detection** - Verify opportunity identification
-3. **ML Training** - Confirm model optimization
-4. **Risk Management** - Test safety mechanisms
-5. **Exchange Performance** - Validate rankings
-6. **Integration** - End-to-end testing
-7. **Performance** - Benchmark profitability
-
-See [TESTING.md](./TESTING.md) for detailed testing instructions.
-
-## ⚠️ Risk Disclaimer
-
-This bot is for educational purposes. Cryptocurrency arbitrage involves significant risks:
-- Smart contract vulnerabilities
-- MEV bot competition
-- Impermanent loss
-- Network congestion
-- Exchange API failures
-
-Always test thoroughly with small amounts before scaling up.
-
-## 🔧 Configuration Options
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `PORTFOLIO_SIZE` | 50000 | Total portfolio value in USD |
-| `MAX_POSITION_PCT` | 0.10 | Max position size as % of portfolio |
-| `DAILY_LOSS_LIMIT_PCT` | 0.02 | Max daily loss as % of portfolio |
-| `GAS_LIMIT` | 200000 | Estimated gas per transaction |
-| `MIN_PROFIT_USD` | 5 | Minimum profit to execute |
-| `TEST_MODE` | true | Enable paper trading |
-
-## 📈 Performance Metrics
-
-Expected performance (based on paper trading):
-- **Opportunities/Hour**: 10-50 (volatility dependent)
-- **Execution Rate**: 20-40%
-- **Average Spread**: 0.2-0.5% after costs
-- **Win Rate**: 60-75% with ML optimization
-- **Gas/Profit Ratio**: <30%
-
-## 🤝 Contributing
-
-Contributions welcome! Areas for improvement:
-- WebSocket price feeds for lower latency
-- Additional exchange integrations
-- MEV protection strategies
-- Cross-chain execution (not just monitoring)
-- Advanced ML features (LSTM, ensemble methods)
-
-## 📝 License
-
-MIT License - see [LICENSE](./LICENSE) for details
-
-## 🙏 Acknowledgments
-
-- N8N community for workflow automation platform
-- OpenZeppelin for smart contract best practices
-- DeFi protocols for providing liquidity and arbitrage opportunities
-
-## 📞 Support
-
-For issues and questions:
-- Open an issue in this repository
-- Check [TESTING.md](./TESTING.md) for debugging guides
-- Review Airtable logs for execution history
-
----
-
-**⚡ Built with N8N | 🤖 Powered by Machine Learning | 📊 Tracked with Airtable**
+MIT. See [LICENSE](LICENSE).

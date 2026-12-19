@@ -986,7 +986,7 @@
           "parameters": [
             {
               "name": "Authorization",
-              "value": "Bearer "
+              "value": "Bearer YOUR_1INCH_API_KEY"
             },
             {
               "name": "Accept",
@@ -1030,7 +1030,7 @@
           "parameters": [
             {
               "name": "Authorization",
-              "value": "Bearer"
+              "value": "Bearer YOUR_1INCH_API_KEY"
             },
             {
               "name": "Accept",
@@ -1065,7 +1065,7 @@
             },
             {
               "name": "apikey",
-              "value": "R37RV8CUB57THJ6VYURI6R8IRUYSSVNV4Q"
+              "value": "YOUR_ETHERSCAN_API_KEY"
             },
             {
               "name": "chainid",
@@ -1177,7 +1177,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const crypto = require('crypto');\n\n// YOUR CREDENTIALS (No Project ID needed!)\nconst API_KEY = '';\nconst SECRET_KEY = '';\nconst PASSPHRASE = '';\n\n// Build request details\nconst timestamp = new Date().toISOString();\nconst method = 'GET';\nconst requestPath = '/api/v5/dex/aggregator/quote';\n\n// WETH\nconst queryString =\n  '?chainId=1'\n  + '&fromTokenAddress=0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2'\n  + '&toTokenAddress=0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'\n  + '&amount=1000000000000000000';\n\n// Generate signature: timestamp + method + requestPath + queryString\nconst signString = timestamp + method + requestPath + queryString;\nconst signature = crypto\n  .createHmac('sha256', SECRET_KEY)\n  .update(signString)\n  .digest('base64');\n\nconsole.log('=== OKX WETH Authentication ===');\nconsole.log('Timestamp:', timestamp);\nconsole.log('Sign String:', signString);\nconsole.log('Signature:', signature);\n\nreturn [{\n  json: {\n    url: 'https://web3.okx.com' + requestPath + queryString,\n    headers: {\n      'OK-ACCESS-KEY': API_KEY,\n      'OK-ACCESS-SIGN': signature,\n      'OK-ACCESS-TIMESTAMP': timestamp,\n      'OK-ACCESS-PASSPHRASE': PASSPHRASE,\n      'Content-Type': 'application/json'\n    },\n    symbol: 'WETH'\n  }\n}];"
+        "jsCode": "const crypto = require('crypto');\n\n// YOUR CREDENTIALS (No Project ID needed!)\nconst API_KEY = 'YOUR_OKX_API_KEY';\nconst SECRET_KEY = 'YOUR_OKX_SECRET_KEY';\nconst PASSPHRASE = 'YOUR_OKX_PASSPHRASE';\n\n// Build request details\nconst timestamp = new Date().toISOString();\nconst method = 'GET';\nconst requestPath = '/api/v5/dex/aggregator/quote';\n\n// WETH\nconst queryString =\n  '?chainId=1'\n  + '&fromTokenAddress=0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2'\n  + '&toTokenAddress=0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'\n  + '&amount=1000000000000000000';\n\n// Generate signature: timestamp + method + requestPath + queryString\nconst signString = timestamp + method + requestPath + queryString;\nconst signature = crypto\n  .createHmac('sha256', SECRET_KEY)\n  .update(signString)\n  .digest('base64');\n\nconsole.log('=== OKX WETH Authentication ===');\nconsole.log('Timestamp:', timestamp);\nconsole.log('Sign String:', signString);\nconsole.log('Signature:', signature);\n\nreturn [{\n  json: {\n    url: 'https://web3.okx.com' + requestPath + queryString,\n    headers: {\n      'OK-ACCESS-KEY': API_KEY,\n      'OK-ACCESS-SIGN': signature,\n      'OK-ACCESS-TIMESTAMP': timestamp,\n      'OK-ACCESS-PASSPHRASE': PASSPHRASE,\n      'Content-Type': 'application/json'\n    },\n    symbol: 'WETH'\n  }\n}];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -1190,7 +1190,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const crypto = require('crypto');\n\n// YOUR CREDENTIALS (No Project ID needed!)\nconst API_KEY = '';\nconst SECRET_KEY = '';\nconst PASSPHRASE = '';\n\n// Build request details\nconst timestamp = new Date().toISOString();\nconst method = 'GET';\nconst requestPath = '/api/v5/dex/aggregator/quote';\n\n// WBTC (8 decimals)\nconst queryString =\n  '?chainId=1'\n  + '&fromTokenAddress=0x2260fac5e5542a773aa44fbcfedf7c193bc2c599'\n  + '&toTokenAddress=0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'\n  + '&amount=100000000';\n\nconst signString = timestamp + method + requestPath + queryString;\nconst signature = crypto\n  .createHmac('sha256', SECRET_KEY)\n  .update(signString)\n  .digest('base64');\n\nconsole.log('=== OKX WBTC Request ===');\nconsole.log('Timestamp:', timestamp);\nconsole.log('URL:', 'https://web3.okx.com' + requestPath + queryString);\nconsole.log('Sign String:', signString);\nconsole.log('Signature:', signature);\n\nreturn [{\n  json: {\n    url: 'https://web3.okx.com' + requestPath + queryString,\n    headers: {\n      'OK-ACCESS-KEY': API_KEY,\n      'OK-ACCESS-SIGN': signature,\n      'OK-ACCESS-TIMESTAMP': timestamp,\n      'OK-ACCESS-PASSPHRASE': PASSPHRASE\n    },\n    symbol: 'WBTC'\n  }\n}];\n"
+        "jsCode": "const crypto = require('crypto');\n\n// YOUR CREDENTIALS (No Project ID needed!)\nconst API_KEY = 'YOUR_OKX_API_KEY';\nconst SECRET_KEY = 'YOUR_OKX_SECRET_KEY';\nconst PASSPHRASE = 'YOUR_OKX_PASSPHRASE';\n\n// Build request details\nconst timestamp = new Date().toISOString();\nconst method = 'GET';\nconst requestPath = '/api/v5/dex/aggregator/quote';\n\n// WBTC (8 decimals)\nconst queryString =\n  '?chainId=1'\n  + '&fromTokenAddress=0x2260fac5e5542a773aa44fbcfedf7c193bc2c599'\n  + '&toTokenAddress=0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'\n  + '&amount=100000000';\n\nconst signString = timestamp + method + requestPath + queryString;\nconst signature = crypto\n  .createHmac('sha256', SECRET_KEY)\n  .update(signString)\n  .digest('base64');\n\nconsole.log('=== OKX WBTC Request ===');\nconsole.log('Timestamp:', timestamp);\nconsole.log('URL:', 'https://web3.okx.com' + requestPath + queryString);\nconsole.log('Sign String:', signString);\nconsole.log('Signature:', signature);\n\nreturn [{\n  json: {\n    url: 'https://web3.okx.com' + requestPath + queryString,\n    headers: {\n      'OK-ACCESS-KEY': API_KEY,\n      'OK-ACCESS-SIGN': signature,\n      'OK-ACCESS-TIMESTAMP': timestamp,\n      'OK-ACCESS-PASSPHRASE': PASSPHRASE\n    },\n    symbol: 'WBTC'\n  }\n}];\n"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
