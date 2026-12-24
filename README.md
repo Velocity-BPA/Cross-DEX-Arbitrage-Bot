@@ -11,7 +11,7 @@ Cross-venue crypto price and spread monitoring. It compares Uniswap, SushiSwap, 
 - 97% of the stored data is synthetic, and the ML threshold was trained on it.
 - On the real data collected (Oct 2025), no opportunity was profitable after costs.
 
-The workflows have been inactive since October 2025. The rebuild plan is in [docs/ROADMAP.md](docs/ROADMAP.md): a TypeScript service with Postgres, hosted at cross-dex.velobpa.com.
+The workflows were inactive from October 2025. On 2026-12-24 they were deleted from n8n Cloud and the Airtable base "Arbitrage Bot" was deleted (VEL-749). Everything was archived first: see [docs/ARCHIVE.md](docs/ARCHIVE.md). The rebuild is live at https://cross-dex.velobpa.com; the plan is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 > [!WARNING]
 > An Etherscan API key was committed to this repo in October 2025 and is still in git history. It was revoked on 2026-12-19. Treat any key you find in history as revoked.
@@ -22,11 +22,13 @@ The workflows have been inactive since October 2025. The rebuild plan is in [doc
 |---|---|
 | `docs/AUDIT-2026-12.md` | What the n8n edition does, what is broken, what to keep |
 | `docs/ROADMAP.md` | Direction, target architecture, phases |
+| `docs/ARCHIVE.md` | Where the archived workflows and Airtable data are, and how synthetic rows are labelled |
 | `legacy/n8n-workflows/` | The eight n8n workflow exports (Oct 2025) and their testing guide, with placeholders where keys were |
+| `legacy/n8n-cloud-export/` | All 21 n8n Cloud workflows as exported on 2026-12-19, keys redacted |
 
-## The legacy n8n edition
+## The legacy n8n edition (retired)
 
-The workflows run on n8n with Airtable as storage.
+The workflows ran on n8n with Airtable as storage. Neither exists any more; the exports here and the archive are the only copies.
 
 | Workflow | Trigger |
 |---|---|

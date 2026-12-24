@@ -1,6 +1,8 @@
 # Legacy archive (VEL-736)
 
-Archived 2026-12-19, before the n8n edition is decommissioned (VEL-749). Nothing has been deleted.
+Archived 2026-12-19, before the n8n edition was decommissioned (VEL-749).
+
+**Decommissioned 2026-12-24 (VEL-749):** the 21 "[Arbitrage]" workflows were deleted from n8n Cloud, and the Airtable base "Arbitrage Bot" was deleted (moved to Airtable's trash). The archive was checked first: all 21 workflow ids and node counts, and the 13 tables in the manifest. This archive and `legacy/` are now the only copies.
 
 ## Where things are
 
